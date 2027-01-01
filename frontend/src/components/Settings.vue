@@ -101,8 +101,8 @@ onMounted(() => {
         <div>
           <label for="fx-source">{{ t('settings.fxSource') }}</label>
           <select id="fx-source" v-model="form.OPENDAVKI_FX_SOURCE">
-            <option value="ECB">ECB</option>
             <option value="BSI">Bank of Slovenia</option>
+            <option value="ECB">ECB</option>
             <option value="FILE">CSV</option>
           </select>
         </div>

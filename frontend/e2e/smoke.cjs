@@ -83,8 +83,8 @@ function startServer() {
     const text = await page.textContent('main')
     assert.match(text, /valid against the official schema/)
     const gains = await page.locator('section:has-text("3. Create the declarations") table').first().textContent()
-    assert.match(gains, /US0378331005\s*AAPL\s*57\.70/)   // 12 x (54.9083 - 50.10), worked out by hand; the cents must be kept
-    assert.match(gains, /IE00BK5BQT80\s*VWCE\s*58\.00/)
+    assert.match(gains, /US0378331005\s*AAPL\s*60\.00/)   // 12 x (55 - 50); fees are off by default
+    assert.match(gains, /IE00BK5BQT80\s*VWCE\s*60\.00/)
     assert.match(text, /# Audit report 2024/)
     await page.screenshot({ path: path.join(shots, '3-report.png'), fullPage: true })
 

@@ -80,13 +80,7 @@ public final class FxService {
                     yield RateTable.parse(Files.readAllBytes(config.file()));
                 }
                 case ECB -> cached("ecb-hist.xml", URI.create(config.ecbUrl()), needed);
-                case BSI -> {
-                    if (config.bsiUrl() == null) {
-                        throw new RateUnavailableException("OPENDAVKI_FX_SOURCE=BSI needs OPENDAVKI_FX_BSI_URL (no default URL is "
-                                + "known; use ECB, which publishes the same reference rates, or FILE)");
-                    }
-                    yield cached("bsi-rates.dat", URI.create(config.bsiUrl()), needed);
-                }
+                case BSI -> cached("bsi-rates.dat", URI.create(config.bsiUrl()), needed);
             };
             return table;
         } catch (IOException e) {

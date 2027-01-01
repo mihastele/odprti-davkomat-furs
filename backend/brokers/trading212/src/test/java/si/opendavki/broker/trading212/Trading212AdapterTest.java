@@ -48,8 +48,8 @@ class Trading212AdapterTest {
         var s = fixture().stats();
         assertEquals(23, s.rowsRead());
         assertEquals(15, s.rowsMapped()); // 8 trades, 4 dividends, 1 split, 1 interest, 1 trade that only trips the plausibility warning
-        assertEquals(5, s.rowsSkipped());
-        assertEquals(3, s.rowsFailed());
+        assertEquals(4, s.rowsSkipped());
+        assertEquals(4, s.rowsFailed()); // three bad rows and the unknown action
     }
 
     @Test void tradesKeepOriginalPriceCurrencyAndFee() throws Exception {
@@ -99,7 +99,7 @@ class Trading212AdapterTest {
     @Test void dividendsUseSharesTimesPerShareAndKeepWithholdingInTheDividendCurrency() throws Exception {
         ImportResult r = fixture();
         DividendPayment aapl = entryAtLine(r, 10, DividendPayment.class);
-        assertNum("0.375", aapl.gross()); // 1.5 x 0.25
+        assertNum("0.435", aapl.gross()); // 1.5 x 0.25 paid + 0.06 withheld
         assertNum("0.06", aapl.withholdingTax());
         assertEquals("USD", aapl.currency());
         assertEquals("US", aapl.sourceCountry()); // from the ISIN prefix
@@ -115,7 +115,7 @@ class Trading212AdapterTest {
 
     @Test void manufacturedPaymentIsADividendWithAWarning() throws Exception {
         ImportResult r = fixture();
-        assertNum("1.5", entryAtLine(r, 11, DividendPayment.class).gross()); // 2 x 0.75
+        assertNum("1.73", entryAtLine(r, 11, DividendPayment.class).gross()); // 2 x 0.75 + 0.23
         assertTrue(r.diagnostics().stream().anyMatch(d -> d.code().equals("PAYMENT_IN_LIEU") && d.source().line() == 11));
     }
 
@@ -136,7 +136,7 @@ class Trading212AdapterTest {
         Map<String, Diagnostic.Severity> sev = new java.util.HashMap<>();
         r.diagnostics().forEach(d -> sev.put(d.code(), d.severity()));
         assertEquals(Diagnostic.Severity.WARNING, sev.get("UNSUPPORTED_DIVIDEND_TYPE")); // return of capital
-        assertEquals(Diagnostic.Severity.WARNING, sev.get("UNKNOWN_ACTION"));            // "Frobnicate"
+        assertEquals(Diagnostic.Severity.ERROR, sev.get("UNKNOWN_ACTION"));              // "Frobnicate"
         assertEquals(Diagnostic.Severity.INFO, sev.get("CASH_MOVEMENT"));
     }
 
@@ -155,7 +155,7 @@ class Trading212AdapterTest {
 
     @Test void badRowsFailWithSpecificCodes() throws Exception {
         List<String> errors = fixture().diagnostics().stream().filter(d -> d.severity() == Diagnostic.Severity.ERROR).map(Diagnostic::code).toList();
-        assertEquals(List.of("INVALID_NUMBER", "INVALID_ISIN", "COLUMN_COUNT"), errors);
+        assertEquals(List.of("UNKNOWN_ACTION", "INVALID_NUMBER", "INVALID_ISIN", "COLUMN_COUNT"), errors);
     }
 
     @Test void reimportDeduplicatesAndConflictsAreErrors() throws Exception {
@@ -175,12 +175,14 @@ class Trading212AdapterTest {
         assertEquals(0, r.entries().size());
     }
 
-    @Test void unknownCostColumnsAreReportedNotSilentlyIgnored() {
+    @Test void stampDutyInAForeignCurrencyIsTheTradesFee() {
         String csv = "Action,Time (UTC),ISIN,Ticker,Name,Notes,ID,No. of shares,Price / share,Currency (Price / share),Exchange rate,Total,Currency (Total),Stamp duty reserve tax,Currency (Stamp duty reserve tax)\n"
                 + "Market buy,2025-03-03 10:00:00+00:00,GB00BN7SWP63,GSK,GSK,,EOF1,10,1800,GBX,86,209.30,EUR,1.05,GBP\n";
         var r = adapter.read(StatementSource.ofText("s.csv", csv));
         assertEquals(1, r.entries().size());
-        assertTrue(codes(r).contains("UNKNOWN_COST_COLUMN"), codes(r).toString());
+        Trade t = (Trade) r.entries().get(0);
+        assertNum("1.05", t.fee());
+        assertEquals("GBP", t.feeCurrency());
     }
 
     @Test void detectionNeedsTheTradingLayout() throws Exception {
@@ -199,7 +201,7 @@ class Trading212AdapterTest {
         List<LedgerEntry> entries = fixture().entries().stream()
                 .filter(e -> e.instrument() != null && e.instrument().isin() != null && e.instrument().isin().equals("US0378331005") && e instanceof Trade).toList();
         FxService fx = new FxService(FxConfig.from(Map.of("OPENDAVKI_FX_SOURCE", "FILE", "OPENDAVKI_FX_FILE", "src/test/resources/fixtures/rates.csv")));
-        TaxResult result = new TaxEngine(fx, TaxOptions.defaults()).compute(Ledger.of(entries), 2025, new Taxpayer("12345678", "FO"));
+        TaxResult result = new TaxEngine(fx, new TaxOptions(true)).compute(Ledger.of(entries), 2025, new Taxpayer("12345678", "FO"));
         assertTrue(result.complete(), result.diagnostics().toString());
         assertEquals(1, result.lotMatches().size());
         assertNum("8.939809523810", result.lotMatches().get(0).gainEur());

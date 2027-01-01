@@ -38,6 +38,12 @@ class SchemaChecksumsTest {
         assertNotEquals(HELLO, changed.actual());
     }
 
+    @Test void aCrlfChecksumFileIsAccepted(@TempDir Path dir) throws IOException {
+        Files.writeString(dir.resolve("a.xsd"), "hello");
+        Files.writeString(dir.resolve(SchemaChecksums.FILE_NAME), "# comment\r\n" + HELLO + "  a.xsd\r\n", StandardCharsets.UTF_8);
+        assertEquals(List.of(SchemaChecksums.Status.OK), SchemaChecksums.verify(dir).stream().map(SchemaChecksums.Entry::status).toList());
+    }
+
     @Test void noChecksumFileMeansUnverifiedNotFine(@TempDir Path dir) {
         assertThrows(IOException.class, () -> SchemaChecksums.verify(dir));
         assertThrows(IOException.class, () -> {

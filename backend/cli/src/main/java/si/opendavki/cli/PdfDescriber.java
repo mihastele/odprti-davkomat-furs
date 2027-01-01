@@ -7,9 +7,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
-import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.text.PDFTextStripper;
+import si.opendavki.broker.PdfText;
 
 /**
  * Describes the text layout of a PDF statement without its contents, like {@code StatementDescriber} does for CSV:
@@ -35,7 +33,7 @@ final class PdfDescriber {
     private PdfDescriber() {}
 
     static boolean isPdf(byte[] content) {
-        return content.length > 4 && content[0] == '%' && content[1] == 'P' && content[2] == 'D' && content[3] == 'F';
+        return PdfText.isPdf(content);
     }
 
     static String describe(String fileName, byte[] content, Collection<String> keepWords) throws IOException {
@@ -44,20 +42,14 @@ final class PdfDescriber {
         StringBuilder md = new StringBuilder("# Layout of ").append(fileName).append(" (PDF)\n\n")
                 .append("Digits are shown as 9; words are masked (capitals A, lowercase a) unless they are financial vocabulary, currency codes or ")
                 .append("words you passed with `--keep`. **Read this before sharing it.**\n\n");
-        try (PDDocument doc = Loader.loadPDF(content)) {
-            int pages = doc.getNumberOfPages();
-            md.append("- pages: ").append(pages).append("\n- shown: the first ").append(Math.min(pages, MAX_PAGES)).append(" page(s)\n\n");
-            PDFTextStripper stripper = new PDFTextStripper();
-            stripper.setSortByPosition(true);
-            for (int p = 1; p <= Math.min(pages, MAX_PAGES); p++) {
-                stripper.setStartPage(p);
-                stripper.setEndPage(p);
-                List<String> lines = stripper.getText(doc).lines().map(String::trim).filter(l -> !l.isEmpty()).toList();
-                md.append("## Page ").append(p).append(" (").append(lines.size()).append(" lines)\n\n```\n");
-                lines.stream().limit(MAX_LINES_PER_PAGE).forEach(l -> md.append(mask(l, keep)).append('\n'));
-                if (lines.size() > MAX_LINES_PER_PAGE) md.append("... ").append(lines.size() - MAX_LINES_PER_PAGE).append(" more lines\n");
-                md.append("```\n\n");
-            }
+        List<String> texts = PdfText.pages(content);
+        md.append("- pages: ").append(texts.size()).append("\n- shown: the first ").append(Math.min(texts.size(), MAX_PAGES)).append(" page(s)\n\n");
+        for (int p = 1; p <= Math.min(texts.size(), MAX_PAGES); p++) {
+            List<String> lines = texts.get(p - 1).lines().map(String::trim).filter(l -> !l.isEmpty()).toList();
+            md.append("## Page ").append(p).append(" (").append(lines.size()).append(" lines)\n\n```\n");
+            lines.stream().limit(MAX_LINES_PER_PAGE).forEach(l -> md.append(mask(l, keep)).append('\n'));
+            if (lines.size() > MAX_LINES_PER_PAGE) md.append("... ").append(lines.size() - MAX_LINES_PER_PAGE).append(" more lines\n");
+            md.append("```\n\n");
         }
         return md.toString();
     }

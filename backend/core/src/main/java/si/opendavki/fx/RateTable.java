@@ -16,7 +16,7 @@ import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
-/** All known rates by date. Parses the ECB {@code Cube} XML layout or a {@code date,currency,rate} CSV. */
+/** All known rates by date. Parses Banka Slovenije's {@code DtecBS} XML, the ECB {@code Cube} XML or a {@code date,currency,rate} CSV. */
 public final class RateTable {
     private final NavigableMap<LocalDate, Map<String, BigDecimal>> byDate = new TreeMap<>();
 
@@ -68,11 +68,14 @@ public final class RateTable {
     public static RateTable parse(byte[] content) throws IOException {
         String head = new String(content, 0, Math.min(content.length, 64), StandardCharsets.UTF_8).stripLeading();
         if (head.startsWith("﻿")) head = head.substring(1).stripLeading();
-        return head.startsWith("<") ? parseEcbXml(content) : parseCsv(new String(content, StandardCharsets.UTF_8));
+        return head.startsWith("<") ? parseXml(content) : parseCsv(new String(content, StandardCharsets.UTF_8));
     }
 
-    /** ECB layout: {@code <Cube time="2024-03-01"><Cube currency="USD" rate="1.0834"/>...}. */
-    public static RateTable parseEcbXml(byte[] xml) throws IOException {
+    /**
+     * ECB layout {@code <Cube time="2024-03-01"><Cube currency="USD" rate="1.0834"/>} or Banka Slovenije layout
+     * {@code <tecajnica datum="2024-03-01"><tecaj oznaka="USD">1.0834</tecaj>}; both are units per EUR.
+     */
+    public static RateTable parseXml(byte[] xml) throws IOException {
         RateTable t = new RateTable();
         try {
             XMLInputFactory f = XMLInputFactory.newFactory();
@@ -81,7 +84,17 @@ public final class RateTable {
             XMLStreamReader r = f.createXMLStreamReader(new ByteArrayInputStream(xml));
             LocalDate day = null;
             while (r.hasNext()) {
-                if (r.next() != XMLStreamConstants.START_ELEMENT || !r.getLocalName().equals("Cube")) continue;
+                if (r.next() != XMLStreamConstants.START_ELEMENT) continue;
+                if (r.getLocalName().equals("tecajnica")) {
+                    day = LocalDate.parse(r.getAttributeValue(null, "datum"));
+                    continue;
+                }
+                if (r.getLocalName().equals("tecaj")) {
+                    if (day == null) throw new IOException("rate element outside a dated tecajnica");
+                    t.put(day, r.getAttributeValue(null, "oznaka"), new BigDecimal(r.getElementText().trim()));
+                    continue;
+                }
+                if (!r.getLocalName().equals("Cube")) continue;
                 String time = r.getAttributeValue(null, "time");
                 String currency = r.getAttributeValue(null, "currency");
                 if (time != null) {

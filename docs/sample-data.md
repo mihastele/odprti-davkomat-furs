@@ -42,8 +42,10 @@ languages), currency codes and the words you pass with `--keep`. Names, addresse
 |---|---|---|
 | Interactive Brokers | IBKR's documented Activity Statement layout | synthetic only |
 | Trading 212 | a real 217-row export supplied by a maintainer (not committed) plus community descriptions; see [trading212.md](trading212.md) | synthetic fixture mirroring the real layout |
-| Revolut, DEGIRO | recalled layouts, shipped as DRAFT profiles ([profiles.md](profiles.md)) | synthetic only |
-| Trade Republic, eToro, XTB, Lightyear, N26 | documentation could not be reached; N26 Invest appears to provide PDFs | none |
+| Revolut | layouts described by public third-party notes ([revolut.md](revolut.md)) | synthetic only |
+| DEGIRO, eToro | layouts described by public third-party notes ([degiro.md](degiro.md), [etoro.md](etoro.md)) | synthetic only |
+| Trade Republic, N26 | public third-party notes and anonymised samples ([traderepublic.md](traderepublic.md), [n26.md](n26.md)) | synthetic only |
+| Lightyear, XTB, Saxo | layouts described by public third-party notes ([lightyear.md](lightyear.md), [xtb.md](xtb.md), [saxo.md](saxo.md)) | synthetic only |
 
 A maintainer's own export may be used locally to verify an adapter without being committed; only a synthetic fixture with
 the same structure goes into the repository.

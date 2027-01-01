@@ -107,7 +107,7 @@ class WebServerTest {
         info.get("adapters").forEach(a -> ids.add(a.get("id").asText()));
         assertTrue(ids.containsAll(java.util.Set.of("generic", "ibkr", "trading212")), ids.toString());
         info.get("schemas").forEach(s -> assertEquals("OK", s.get("status").asText(), s.toString()));
-        assertEquals("ECB", info.get("settings").get("fxSource").asText());
+        assertEquals("BSI", info.get("settings").get("fxSource").asText());
     }
 
     private static boolean absentOrNull(JsonNode n, String field) {
@@ -193,7 +193,7 @@ class WebServerTest {
 
     @Test void settingsCanBeReadAndSavedExplicitly() throws Exception {
         JsonNode initial = Json.MAPPER.readTree(get("/api/settings", server.token()).body());
-        assertEquals("ECB", initial.get("values").get("OPENDAVKI_FX_SOURCE").asText());
+        assertEquals("BSI", initial.get("values").get("OPENDAVKI_FX_SOURCE").asText());
         assertFalse(initial.get("exists").asBoolean());
 
         HttpResponse<String> saved = put("/api/settings", server.token(),

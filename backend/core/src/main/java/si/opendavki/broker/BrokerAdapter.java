@@ -19,8 +19,25 @@ public interface BrokerAdapter {
 
     ImportResult read(StatementSource source);
 
+    /**
+     * Whether one file covers a period of time, so that a long hole between two files suggests a forgotten export. False
+     * for brokers that issue one document per order.
+     */
+    default boolean filesCoverPeriods() {
+        return true;
+    }
+
     /** Like {@link #read(StatementSource)} with run settings; adapters that need none inherit this. */
     default ImportResult read(StatementSource source, AdapterContext context) {
         return read(source);
+    }
+
+    /**
+     * Reads all of one import's files for this adapter, one result per source in the same order. Adapters whose broker
+     * splits one history over several kinds of file (trades in one, identifiers or tax in another) override this to join
+     * them; the others read each file on its own.
+     */
+    default java.util.List<ImportResult> readAll(java.util.List<StatementSource> sources, AdapterContext context) {
+        return sources.stream().map(s -> read(s, context)).toList();
     }
 }

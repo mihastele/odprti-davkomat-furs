@@ -1,7 +1,32 @@
-# Interactive Brokers adapter (`ibkr`)
+# Interactive Brokers adapters (`ibkr-flex`, `ibkr`)
+
+Use **one** of the two formats for all files of an import; mixing them is an error (`IBKR_FORMATS_MIXED`), because they
+number transactions differently and the same trade would be counted twice. Flex Query XML is the better one: it has ISINs.
+
+## Flex Query XML (`ibkr-flex`)
+
+> **Verification status: not validated against a real statement**; built from IBKR's attribute names as described by public
+> third-party sources and tested with synthetic files.
+
+Client Portal: Performance & Reports → Flex Queries → new **Activity Flex Query**, format XML, default date format.
+Sections (all fields): Account Information, Trades (**Executions**), Corporate Actions, Cash Transactions (detail),
+Financial Instrument Information, Transfers. One query covers at most 365 days: run it for **every year** since the account
+was opened, include closed and migrated accounts, and import all files together.
+
+| Record | Result |
+|---|---|
+| Trade, `EXECUTION`, asset `STK`/`FUND` | trade; fee = commission plus transaction taxes; a credit is `COMMISSION_REBATE`; id = `transactionID` |
+| Trade, `CASH` / other assets / cancellations | skipped (forex) / warning / error `CANCELLED_TRADE` |
+| CashTransaction dividends and withholding | joined by account, ISIN, pay date and currency, across files |
+| CashTransaction broker interest and its withholding | `InterestPayment`, joined by account, currency and month |
+| CorporateAction `FS`, `RS`, `FI` | split; with a new ISIN, a conversion (rows paired by `actionID`), ratio from "SPLIT a FOR b" |
+| other CorporateAction types | UNSUPPORTED |
+| Transfer of securities | `SecurityTransfer` without cost basis |
+
+## Activity Statement CSV (`ibkr`)
 
 Reads the **Activity Statement in CSV format** (IBKR Client Portal: Performance & Reports → Statements → Activity → CSV).
-Flex Queries, PDF and HTML statements are not supported.
+PDF and HTML statements are not supported.
 
 > **Verification status: not validated against a real statement.** The adapter was written from IBKR's documented
 > layout and the fixture `backend/brokers/ibkr/src/test/resources/fixtures/activity-basic.csv` is synthetic. Before
@@ -18,7 +43,7 @@ header fails with `COLUMN_COUNT` (relevant sections) rather than being guessed a
 
 | Section | Result |
 |---|---|
-| Trades, asset category `Stocks` (stocks and ETFs) | `Trade`. Sign of `Quantity` gives BUY/SELL, `T. Price` is the unit price, `Comm/Fee` the fee (absolute value) in the trade currency. Date is the trade date (time dropped). Thousands separators in quantities (`1,000`) are accepted. |
+| Trades, asset category `Stocks` (stocks and ETFs) | `Trade`. Sign of `Quantity` gives BUY/SELL, `T. Price` is the unit price, `Comm/Fee` the fee in the trade currency (IBKR writes charges as negative numbers; a positive value is a rebate, recorded as no fee with WARNING `COMMISSION_REBATE`). Date is the trade date (time dropped). Thousands separators in quantities (`1,000`) are accepted. |
 | Trades, `DataDiscriminator` `Order` | mapped. `Trade` (execution) rows are skipped as `EXECUTION_DETAIL` **only if** the file also has `Order` rows (avoids double counting); `ClosedLot`/`Wash Sale` rows are `LOT_DETAIL`. |
 | Trades, `Forex` | skipped, `FOREX_TRADE` (INFO) |
 | Trades, other categories (options, futures, bonds, CFDs, ...) | skipped with WARNING `UNSUPPORTED_ASSET_CATEGORY` |
@@ -28,7 +53,9 @@ header fails with `COLUMN_COUNT` (relevant sections) rather than being guessed a
 | Corporate Actions, forward split (`Split N for M`, N > M, quantity > 0) | `CorporateAction` SPLIT |
 | Corporate Actions, anything else (reverse split, merger, spin-off, ISIN change, ...) | `CorporateAction` UNSUPPORTED; `LedgerChecker` warns |
 | Transfers, `Stocks` | `SecurityTransfer` IN/OUT; incoming transfers get WARNING `TRANSFER_IN_NO_COST_BASIS` |
-| Interest (credit lines) | `InterestPayment` for Doh-Obr, payer = broker name from the Statement section; debit interest skipped (INFO `DEBIT_INTEREST`); Total rows skipped. Fixture is synthetic: unverified against a real statement |
+| Interest (credit lines) | `InterestPayment` for Doh-Obr, payer = broker name from the Statement section; debit interest skipped (INFO `DEBIT_INTEREST`); Total rows skipped. `Withholding Tax` lines "on Credit Interest" are joined to the interest of the same currency and month; without it they fail (`WHT_WITHOUT_INTEREST`). Fixture is synthetic: unverified against a real statement |
+| Summaries, balances, legends | skipped, INFO `NOT_TAX_RELEVANT` |
+| any other section | skipped, WARNING `UNKNOWN_SECTION` |
 | Securities lending, grants | skipped, WARNING `UNSUPPORTED_SECTION` (separate tax forms) |
 | `Total` / `SubTotal` rows | skipped, `TOTAL_ROW` |
 | Everything else (NAV, cash report, open positions, ...) | skipped, `NOT_TAX_RELEVANT`; `Statement`, `Account Information`, `Financial Instrument Information` are `METADATA` |

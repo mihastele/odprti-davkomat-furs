@@ -414,7 +414,7 @@ public final class Main implements Callable<Integer> {
 
             try {
                 FxConfig.from(environment);
-                System.out.println("  FX         " + environment.getOrDefault("OPENDAVKI_FX_SOURCE", "ECB") + " (settings parse)");
+                System.out.println("  FX         " + environment.getOrDefault("OPENDAVKI_FX_SOURCE", "BSI") + " (settings parse)");
             } catch (IllegalArgumentException e) {
                 System.out.println("  FX         PROBLEM: " + e.getMessage());
                 problems++;

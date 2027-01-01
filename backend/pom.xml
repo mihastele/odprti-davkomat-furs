@@ -14,6 +14,14 @@
     <module>brokers/generic</module>
     <module>brokers/ibkr</module>
     <module>brokers/trading212</module>
+    <module>brokers/revolut</module>
+    <module>brokers/traderepublic</module>
+    <module>brokers/n26</module>
+    <module>brokers/etoro</module>
+    <module>brokers/degiro</module>
+    <module>brokers/lightyear</module>
+    <module>brokers/xtb</module>
+    <module>brokers/saxo</module>
     <module>cli</module>
     <module>desktop</module>
   </modules>
@@ -50,6 +58,46 @@
       <dependency>
         <groupId>si.opendavki</groupId>
         <artifactId>opendavki-broker-trading212</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-revolut</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-traderepublic</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-n26</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-etoro</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-degiro</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-lightyear</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-xtb</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>si.opendavki</groupId>
+        <artifactId>opendavki-broker-saxo</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

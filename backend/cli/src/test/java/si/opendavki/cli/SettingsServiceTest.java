@@ -21,7 +21,7 @@ class SettingsServiceTest {
         assertEquals(false, v.get("exists"));
         @SuppressWarnings("unchecked")
         Map<String, String> values = (Map<String, String>) v.get("values");
-        assertEquals("ECB", values.get("OPENDAVKI_FX_SOURCE"));
+        assertEquals("BSI", values.get("OPENDAVKI_FX_SOURCE"));
         assertTrue(((java.util.List<?>) v.get("keys")).contains("OPENDAVKI_TIMEZONE"));
     }
 

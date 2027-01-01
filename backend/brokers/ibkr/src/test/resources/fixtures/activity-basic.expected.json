@@ -200,23 +200,6 @@
     "quantity" : 200,
     "counterparty" : "Another Broker"
   }, {
-    "type" : "INTEREST",
-    "id" : "ibkr-2284424dbfdd9ba5",
-    "broker" : "ibkr",
-    "account" : "U1234567",
-    "date" : "2024-02-05",
-    "source" : {
-      "adapter" : "ibkr",
-      "file" : "activity-basic.csv",
-      "fileSha256" : "39adc8c697bd51ce9681b021fc241ca2a143535f96a0aec088287aa74c0521ec",
-      "line" : 47
-    },
-    "gross" : 0.12,
-    "withholdingTax" : 0,
-    "currency" : "EUR",
-    "payer" : "Interactive Brokers Ireland Limited",
-    "description" : "EUR Credit Interest for Jan-2024"
-  }, {
     "type" : "DIVIDEND",
     "id" : "ibkr-fee4978956fb3959",
     "broker" : "ibkr",
@@ -282,6 +265,23 @@
     "withholdingTax" : 0,
     "currency" : "USD",
     "sourceCountry" : "US"
+  }, {
+    "type" : "INTEREST",
+    "id" : "ibkr-2284424dbfdd9ba5",
+    "broker" : "ibkr",
+    "account" : "U1234567",
+    "date" : "2024-02-05",
+    "source" : {
+      "adapter" : "ibkr",
+      "file" : "activity-basic.csv",
+      "fileSha256" : "39adc8c697bd51ce9681b021fc241ca2a143535f96a0aec088287aa74c0521ec",
+      "line" : 47
+    },
+    "gross" : 0.12,
+    "withholdingTax" : 0,
+    "currency" : "EUR",
+    "payer" : "Interactive Brokers Ireland Limited",
+    "description" : "EUR Credit Interest for Jan-2024"
   } ],
   "diagnostics" : [ {
     "severity" : "INFO",
@@ -505,16 +505,6 @@
     }
   }, {
     "severity" : "INFO",
-    "code" : "TOTAL_ROW",
-    "message" : "Currency total line in 'Interest'",
-    "source" : {
-      "adapter" : "ibkr",
-      "file" : "activity-basic.csv",
-      "fileSha256" : "39adc8c697bd51ce9681b021fc241ca2a143535f96a0aec088287aa74c0521ec",
-      "line" : 48
-    }
-  }, {
-    "severity" : "INFO",
     "code" : "NOT_TAX_RELEVANT",
     "message" : "Section 'Open Positions' does not affect the tax declarations",
     "source" : {
@@ -572,6 +562,16 @@
       "file" : "activity-basic.csv",
       "fileSha256" : "39adc8c697bd51ce9681b021fc241ca2a143535f96a0aec088287aa74c0521ec",
       "line" : 36
+    }
+  }, {
+    "severity" : "INFO",
+    "code" : "TOTAL_ROW",
+    "message" : "Currency total line in 'Interest'",
+    "source" : {
+      "adapter" : "ibkr",
+      "file" : "activity-basic.csv",
+      "fileSha256" : "39adc8c697bd51ce9681b021fc241ca2a143535f96a0aec088287aa74c0521ec",
+      "line" : 48
     }
   } ],
   "stats" : {

@@ -29,12 +29,40 @@
       <artifactId>opendavki-broker-trading212</artifactId>
     </dependency>
     <dependency>
-      <groupId>info.picocli</groupId>
-      <artifactId>picocli</artifactId>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-revolut</artifactId>
     </dependency>
     <dependency>
-      <groupId>org.apache.pdfbox</groupId>
-      <artifactId>pdfbox</artifactId>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-traderepublic</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-n26</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-etoro</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-degiro</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-lightyear</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-xtb</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>si.opendavki</groupId>
+      <artifactId>opendavki-broker-saxo</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>info.picocli</groupId>
+      <artifactId>picocli</artifactId>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>

@@ -103,7 +103,7 @@ class TaxEngineTest {
         // sell 10 @121 USD fee 1.21 USD on 2024-03-01 (rate 1.10): unit 110 - 1.1/10 = 109.89
         Trade b = trade("A", Trade.Side.BUY, "2023-03-01", "10", "110", "USD", "2.2", AAPL);
         Trade s = trade("A", Trade.Side.SELL, "2024-03-01", "10", "121", "USD", "1.21", AAPL);
-        TaxResult withFees = run(2024, b, s);
+        TaxResult withFees = run(new TaxOptions(true), 2024, b, s);
         assertNum("96.9", withFees.lotMatches().get(0).gainEur()); // 10 * (109.89 - 100.2)
         assertNum("100.2", events(withFees, 0).get(0).unitPrice());
         assertNum("109.89", events(withFees, 0).get(1).unitPrice());
@@ -270,7 +270,7 @@ class TaxEngineTest {
     }
 
     @Test void feesLargerThanProceedsAreRejected() {
-        TaxResult r = run(2024, buy("2023-01-01", "1", "10"), trade("A", Trade.Side.SELL, "2024-01-01", "1", "1", "EUR", "5", AAPL));
+        TaxResult r = run(new TaxOptions(true), 2024, buy("2023-01-01", "1", "10"), trade("A", Trade.Side.SELL, "2024-01-01", "1", "1", "EUR", "5", AAPL));
         assertEquals("NEGATIVE_UNIT_VALUE", errorCodes(r).get(0));
     }
 

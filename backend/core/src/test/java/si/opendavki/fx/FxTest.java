@@ -28,13 +28,13 @@ class FxTest {
         }
     }
 
-    @Test void defaultSourceIsEcbWithDocumentedDefaults() {
+    @Test void defaultSourceIsBankaSlovenijeWithDocumentedDefaults() {
         FxConfig c = FxConfig.defaults();
-        assertEquals(FxSource.ECB, c.source());
+        assertEquals(FxSource.BSI, c.source());
         assertEquals(FxConfig.MissingDayPolicy.PREVIOUS, c.missingDay());
         assertEquals(7, c.maxLookbackDays());
         assertEquals(FxConfig.DEFAULT_ECB_URL, c.ecbUrl());
-        assertNull(c.bsiUrl());
+        assertEquals(FxConfig.DEFAULT_BSI_URL, c.bsiUrl());
     }
 
     @Test void configRejectsUnknownValues() {
@@ -60,7 +60,7 @@ class FxTest {
         assertEquals(0, new BigDecimal("1.0834").compareTo(r.unitsPerEur()));
         assertFalse(r.isFallback());
         assertEquals(new BigDecimal("92.302012183866"), r.toEur(new BigDecimal("100")));
-        assertEquals(FxSource.ECB, r.source());
+        assertEquals(FxSource.BSI, r.source());
     }
 
     @Test void eurNeedsNoRate() {
@@ -92,11 +92,20 @@ class FxTest {
         assertEquals(FxSource.FILE, s.rate("USD", MAR1).source());
     }
 
-    @Test void fileSourceWithoutFileAndBsiWithoutUrlExplainThemselves() {
+    @Test void fileSourceWithoutFileExplainsItself() {
         assertTrue(assertThrows(RateUnavailableException.class,
                 () -> new FxService(cfg(Map.of("OPENDAVKI_FX_SOURCE", "FILE"))).rate("USD", MAR1)).getMessage().contains("OPENDAVKI_FX_FILE"));
-        assertTrue(assertThrows(RateUnavailableException.class,
-                () -> new FxService(cfg(Map.of("OPENDAVKI_FX_SOURCE", "BSI"))).rate("USD", MAR1)).getMessage().contains("OPENDAVKI_FX_BSI_URL"));
+    }
+
+    /** The layout of Banka Slovenije's dtecbs-l.xml; rates are units per EUR. */
+    @Test void bankaSlovenijeXmlIsParsed() throws IOException {
+        byte[] xml = ("<?xml version=\"1.0\"?><DtecBS xmlns=\"http://www.bsi.si\">"
+                + "<tecajnica datum=\"2024-03-01\"><tecaj oznaka=\"USD\" sifra=\"840\">1.0834</tecaj>"
+                + "<tecaj oznaka=\"GBP\" sifra=\"826\">0.85570</tecaj></tecajnica></DtecBS>").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        RateTable t = RateTable.parse(xml);
+        assertEquals(new BigDecimal("1.0834"), t.exact("USD", MAR1).orElseThrow());
+        assertEquals(new BigDecimal("0.85570"), t.exact("GBP", MAR1).orElseThrow());
+        assertEquals(1, t.days());
     }
 
     @Test void bsiSourceReadsConfiguredUrlInEcbOrCsvLayout() {

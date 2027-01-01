@@ -51,16 +51,20 @@ public final class ImportRunner {
         List<Diagnostic> diags = new ArrayList<>();
         List<FileSummary> files = new ArrayList<>();
         List<StatementCoverage.Coverage> coverage = new ArrayList<>();
-        for (StatementSource src : sources) {
-            BrokerAdapter adapter = choose(src, adapterId, candidates);
-            ImportResult r = adapter.read(src, context);
+        List<BrokerAdapter> chosen = sources.stream().map(s -> choose(s, adapterId, candidates)).toList();
+        List<ImportResult> results = read(sources, chosen, context);
+        for (int i = 0; i < sources.size(); i++) {
+            StatementSource src = sources.get(i);
+            BrokerAdapter adapter = chosen.get(i);
+            ImportResult r = results.get(i);
             StatementCoverage.Coverage cov = StatementCoverage.Coverage.of(src.name(), adapter.id(), r.entries());
             files.add(new FileSummary(src.name(), adapter.id(), r.stats().rowsRead(), r.stats().rowsMapped(), r.stats().rowsSkipped(),
                     r.stats().rowsFailed(), cov == null ? null : cov.first(), cov == null ? null : cov.last()));
-            if (cov != null) coverage.add(cov);
+            if (cov != null && adapter.filesCoverPeriods()) coverage.add(cov);
             all.addAll(r.entries());
             diags.addAll(r.diagnostics());
         }
+        diags.addAll(mixedFormats(chosen));
         Ledger.MergeResult merged = Ledger.merge(all);
         diags.addAll(merged.diagnostics());
         Ledger ledger;
@@ -72,6 +76,26 @@ public final class ImportRunner {
         diags.addAll(StatementCoverage.gaps(coverage));
         diags.addAll(LedgerChecker.check(ledger));
         return new Outcome(ledger, List.copyOf(files), List.copyOf(diags));
+    }
+
+    /** Each adapter gets all of its files at once; results come back in the order of the sources. */
+    private static List<ImportResult> read(List<StatementSource> sources, List<BrokerAdapter> chosen, AdapterContext context) {
+        ImportResult[] out = new ImportResult[sources.size()];
+        for (BrokerAdapter adapter : chosen.stream().distinct().toList()) {
+            List<Integer> mine = java.util.stream.IntStream.range(0, sources.size()).filter(i -> chosen.get(i) == adapter).boxed().toList();
+            List<ImportResult> results = adapter.readAll(mine.stream().map(sources::get).toList(), context);
+            for (int i = 0; i < mine.size(); i++) out[mine.get(i)] = results.get(i);
+        }
+        return List.of(out);
+    }
+
+    /** IBKR's two export formats number their transactions differently, so the same trade would be counted twice. */
+    private static List<Diagnostic> mixedFormats(List<BrokerAdapter> chosen) {
+        boolean csv = chosen.stream().anyMatch(a -> a.id().equals("ibkr"));
+        boolean flex = chosen.stream().anyMatch(a -> a.id().equals("ibkr-flex"));
+        return csv && flex ? List.of(Diagnostic.error("IBKR_FORMATS_MIXED", "Both an IBKR Activity Statement CSV and a Flex "
+                + "Query XML were imported; entries that appear in both would be counted twice. Use one of the two formats", null))
+                : List.of();
     }
 
     private static BrokerAdapter choose(StatementSource src, String adapterId, List<BrokerAdapter> candidates) {

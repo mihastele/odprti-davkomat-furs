@@ -1,12 +1,15 @@
 package si.opendavki.broker.trading212;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -18,6 +21,7 @@ import si.opendavki.broker.BrokerAdapter;
 import si.opendavki.broker.Csv;
 import si.opendavki.broker.EntryIds;
 import si.opendavki.broker.ImportResult;
+import si.opendavki.broker.SplitRatio;
 import si.opendavki.broker.StatementSource;
 import si.opendavki.ledger.*;
 import si.opendavki.ledger.Diagnostic.Severity;
@@ -32,8 +36,11 @@ import si.opendavki.ledger.Diagnostic.Severity;
  *       conversion fee for buys and is net of it for sells. The adapter keeps the original price and currency (the tax
  *       engine converts with the configured rate source) and uses {@code Total} and the broker's rate only as a consistency
  *       check, reported as a WARNING.</li>
- *   <li>Dividends: {@code Price / share} is the dividend per share, {@code Exchange rate} is EUR per dividend-currency
- *       unit, {@code Withholding tax} is in the dividend currency. Gross = shares &times; per share.</li>
+ *   <li>Dividends: {@code Price / share} is the dividend per share <b>after</b> withholding tax, {@code Withholding tax} is
+ *       in the same currency, and gross = shares &times; per share + withholding. {@code Exchange rate} is EUR per
+ *       dividend-currency unit or {@code Not available}.</li>
+ *   <li>Splits: a {@code Stock split close} row (position before) and an {@code open} row (position after) of one
+ *       instrument and time become one SPLIT.</li>
  * </ul>
  * Everything else is skipped with a diagnostic (WARNING when tax-relevant but unsupported).
  */
@@ -48,10 +55,29 @@ public final class Trading212Adapter implements BrokerAdapter {
     private static final Pattern ETF_NAME = Pattern.compile("\\((Acc|Dist)\\)\\s*$");
 
     private static final List<String> REQUIRED = List.of("Action", "ISIN", "Ticker", "No. of shares", "Price / share");
-    /** Columns that carry cash movements or other things with no effect on securities taxation. */
-    private static final Set<String> CASH_ACTIONS = Set.of("deposit", "withdrawal", "currency conversion", "card debit", "card credit");
-    /** Income labels inside "Dividend (...)" that are plain dividends. */
-    private static final Set<String> DIVIDEND_LABELS = Set.of("dividend", "ordinary", "dividend manufactured payment");
+    private static final Set<String> DIVIDEND_LABELS = Set.of("dividend", "ordinary", "dividend manufactured payment",
+            "dividends paid by us corporations", "dividends paid by foreign corporations");
+    /** Share movements whose cost basis cannot be derived from the export: they block the instrument until entered by hand. */
+    private static final Set<String> UNSUPPORTED_SHARE_ACTIONS = Set.of("stock distribution", "custom stock distribution",
+            "spin off", "transfer in", "transfer out", "equity rights", "stock split");
+    private static final List<String> COST_COLUMNS = List.of("Currency conversion fee", "Transaction fee", "Finra fee",
+            "Stamp duty reserve tax", "Stamp duty", "French transaction tax", "PTM levy");
+    /** Amount columns that old exports write with the currency in the header, for example {@code Total (EUR)}. */
+    private static final Set<String> MONEY_COLUMNS = new java.util.HashSet<>(List.of("Total", "Result", "Charge amount",
+            "Withholding tax", "Deposit fee"));
+    private static final Set<String> KNOWN_COLUMNS = new java.util.HashSet<>(List.of("Action", "Time", "Time (UTC)", "ISIN",
+            "Ticker", "Name", "Notes", "ID", "No. of shares", "Price / share", "Currency (Price / share)", "Exchange rate",
+            "Currency conversion from amount", "Currency conversion to amount", "Merchant name", "Merchant category"));
+    static {
+        MONEY_COLUMNS.addAll(COST_COLUMNS);
+        KNOWN_COLUMNS.addAll(MONEY_COLUMNS);
+        for (String c : List.copyOf(KNOWN_COLUMNS)) KNOWN_COLUMNS.add("Currency (" + c + ")");
+    }
+    private static final Pattern SUFFIXED = Pattern.compile("^(.+) \\(([A-Z]{3})\\)$");
+    private static final BigDecimal SPLIT_TOLERANCE = new BigDecimal("0.00000001");
+    /** CASH_ACTIONS beyond the obvious ones: card and cash bookkeeping rows. */
+    private static final Set<String> CASH_ACTIONS = Set.of("deposit", "withdrawal", "currency conversion", "card debit",
+            "card credit", "card refund", "result adjustment", "spending cashback", "new card cost");
 
     private static final BigDecimal TRADE_TOTAL_TOLERANCE = new BigDecimal("0.02");
     private static final BigDecimal DIVIDEND_TOTAL_TOLERANCE = new BigDecimal("0.01");
@@ -65,7 +91,8 @@ public final class Trading212Adapter implements BrokerAdapter {
             List<Csv.Row> rows = Csv.parse(source.text(), ',');
             if (rows.isEmpty()) return false;
             List<String> header = rows.get(0).cells().stream().map(String::trim).toList();
-            return header.containsAll(REQUIRED) && timeColumn(header) != null;
+            return header.containsAll(REQUIRED) && timeColumn(header) != null
+                    || header.contains("RecordType") && header.contains("ISIN");
         } catch (RuntimeException e) {
             return false;
         }
@@ -80,14 +107,23 @@ public final class Trading212Adapter implements BrokerAdapter {
         RowError(String code, String message) { super(message); this.code = code; }
     }
 
+    /** A column's place and, for old exports that put it in the header, the currency of its amounts. */
+    private record Column(int index, String currency) {}
+
     private static final class Fields {
         private final Csv.Row row;
-        private final Map<String, Integer> col;
-        Fields(Csv.Row row, Map<String, Integer> col) { this.row = row; this.col = col; }
+        private final Map<String, Column> col;
+        final int line;
+        Fields(Csv.Row row, Map<String, Column> col) { this.row = row; this.col = col; this.line = row.line(); }
 
         String get(String name) {
-            Integer i = col.get(name);
-            return i == null ? "" : row.cells().get(i).trim();
+            Column c = col.get(name);
+            if (c != null) return row.cells().get(c.index()).trim();
+            if (name.startsWith("Currency (") && name.endsWith(")")) {
+                Column amount = col.get(name.substring(10, name.length() - 1));
+                if (amount != null && amount.currency() != null && !row.cells().get(amount.index()).isBlank()) return amount.currency();
+            }
+            return "";
         }
 
         String require(String name) {
@@ -98,7 +134,7 @@ public final class Trading212Adapter implements BrokerAdapter {
 
         BigDecimal number(String name, boolean required) {
             String v = required ? require(name) : get(name);
-            if (v.isEmpty()) return null;
+            if (v.isEmpty() || !required && v.equalsIgnoreCase("Not available")) return null;
             try {
                 return new BigDecimal(v);
             } catch (NumberFormatException e) {
@@ -121,15 +157,33 @@ public final class Trading212Adapter implements BrokerAdapter {
             return out.build(0);
         }
         List<String> header = rows.isEmpty() ? List.of() : rows.get(0).cells().stream().map(String::trim).toList();
+        if (header.contains("RecordType")) {
+            out.diagnostic(Diagnostic.error("CFD_EXPORT", "This is an export of the CFD account. CFDs are derivatives (D-IFI), "
+                    + "which OpenDavki does not produce; import the Invest/ISA export instead", out.ref(1)));
+            return out.build(0);
+        }
         if (!header.containsAll(REQUIRED) || timeColumn(header) == null) {
             out.diagnostic(Diagnostic.error("MISSING_COLUMNS", "Header must contain " + REQUIRED + " and 'Time (UTC)'", out.ref(1)));
             return out.build(0);
         }
-        Map<String, Integer> col = new HashMap<>();
-        for (int i = 0; i < header.size(); i++) col.putIfAbsent(header.get(i), i);
-        List<String> unknownFeeColumns = header.stream().filter(Trading212Adapter::looksLikeUnhandledCost).toList();
+        Map<String, Column> col = new LinkedHashMap<>();
+        for (int i = 0; i < header.size(); i++) {
+            Matcher m = SUFFIXED.matcher(header.get(i));
+            if (m.matches() && MONEY_COLUMNS.contains(m.group(1))) col.putIfAbsent(m.group(1), new Column(i, m.group(2)));
+            else col.putIfAbsent(header.get(i), new Column(i, null));
+        }
+        List<String> unknownColumns = col.keySet().stream().filter(c -> !KNOWN_COLUMNS.contains(c)).toList();
 
-        EntryIds ids = new EntryIds("t212");
+        Map<String, Integer> idCounts = new HashMap<>();
+        Column idColumn = col.get("ID");
+        if (idColumn != null) {
+            for (Csv.Row r : rows.subList(1, rows.size())) {
+                if (r.cells().size() == header.size()) idCounts.merge(r.cells().get(idColumn.index()).trim(), 1, Integer::sum);
+            }
+        }
+
+        State state = new State(out, new EntryIds("t212"), timeColumn(header), context.zone(), unknownColumns, idCounts,
+                new LinkedHashMap<>());
         int read = 0;
         for (Csv.Row r : rows.subList(1, rows.size())) {
             read++;
@@ -137,182 +191,252 @@ public final class Trading212Adapter implements BrokerAdapter {
                 if (r.cells().size() != header.size()) {
                     throw new RowError("COLUMN_COUNT", "Expected " + header.size() + " columns, found " + r.cells().size());
                 }
-                handle(new Fields(r, col), timeColumn(header), r.line(), out, ids, unknownFeeColumns, context.zone());
+                handle(new Fields(r, col), state);
             } catch (RowError e) {
                 out.failed(r.line(), e.code, e.getMessage());
             } catch (IllegalArgumentException e) {
                 out.failed(r.line(), "INVALID_VALUE", e.getMessage());
             }
         }
+        state.splits().values().forEach(rowsOfOne -> split(rowsOfOne, state));
         return out.build(read);
     }
 
-    /** A cost column we do not understand (anything with "fee" or "tax" in its name besides the ones handled). */
-    private static boolean looksLikeUnhandledCost(String name) {
-        String n = name.toLowerCase(Locale.ROOT);
-        if (n.startsWith("currency (") || n.equals("currency conversion fee") || n.equals("withholding tax")) return false;
-        return n.contains("fee") || n.contains("tax") || n.contains("duty");
+    private record SplitRow(Fields fields, boolean open, Instrument instrument, LocalDate date, BigDecimal quantity) {}
+
+    /** What one file's rows share. */
+    private record State(ImportResult.Builder out, EntryIds ids, String timeColumn, ZoneId zone, List<String> unknownColumns,
+                         Map<String, Integer> idCounts, Map<String, List<SplitRow>> splits) {}
+
+    /** The export's own id when it is unique in the file, otherwise one derived from the row's content. */
+    private static String entryId(Fields f, State s, String kind, String... content) {
+        String id = f.get("ID");
+        if (!id.isEmpty() && s.idCounts().getOrDefault(id, 0) <= 1) return id;
+        String[] fields = new String[content.length + 2];
+        fields[0] = kind;
+        fields[1] = f.get(s.timeColumn());
+        System.arraycopy(content, 0, fields, 2, content.length);
+        return s.ids().derive(fields);
     }
 
-    private void handle(Fields f, String timeColumn, int line, ImportResult.Builder out, EntryIds ids, List<String> unknownFeeColumns, ZoneId zone) {
+    private static void reportUnknownColumns(Fields f, State s) {
+        for (String column : s.unknownColumns()) {
+            if (!f.get(column).isEmpty()) {
+                s.out().diagnostic(Diagnostic.warning("UNKNOWN_COLUMN", "Column '" + column + "' has a value (" + f.get(column)
+                        + ") that this adapter does not read; check that it changes nothing", s.out().ref(f.line)));
+            }
+        }
+    }
+
+    private void handle(Fields f, State s) {
         String action = f.require("Action");
         String lower = action.toLowerCase(Locale.ROOT);
+        ImportResult.Builder out = s.out();
 
         Matcher trade = TRADE.matcher(action);
         if (trade.matches()) {
-            trade(f, timeColumn, line, out, ids, trade.group(1).equalsIgnoreCase("buy"), unknownFeeColumns, zone);
-            return;
-        }
-        Matcher dividend = DIVIDEND.matcher(action);
-        if (dividend.matches()) {
-            dividend(f, timeColumn, line, out, ids, dividend.group(1), zone);
-            return;
-        }
-        if (lower.equals("interest on cash")) {
-            interest(f, timeColumn, line, out, ids, zone);
-            return;
-        }
-        if (CASH_ACTIONS.contains(lower)) {
-            out.skipped(line, "CASH_MOVEMENT", "'" + action + "' moves cash only");
-        } else if (lower.contains("split")) {
-            corporateAction(f, timeColumn, line, out, ids, action, zone);
+            trade(f, s, trade.group(1).equalsIgnoreCase("buy"));
+        } else if (DIVIDEND.matcher(action) instanceof Matcher dividend && dividend.matches()) {
+            dividend(f, s, dividend.group(1));
+        } else if (lower.equals("interest on cash")) {
+            interest(f, s);
+        } else if (lower.equals("stock split open") || lower.equals("stock split close")) {
+            Instrument ins = instrument(f);
+            BigDecimal qty = f.number("No. of shares", true);
+            if (qty.signum() <= 0) throw new RowError("INVALID_QUANTITY", "No. of shares must be positive, got " + qty.toPlainString());
+            SplitRow row = new SplitRow(f, lower.endsWith("open"), ins, date(f, s), qty);
+            s.splits().computeIfAbsent(ins.key() + "|" + f.get(s.timeColumn()), k -> new ArrayList<>()).add(row);
+        } else if (CASH_ACTIONS.contains(lower)) {
+            out.skipped(f.line, "CASH_MOVEMENT", "'" + action + "' moves cash only");
+        } else if (UNSUPPORTED_SHARE_ACTIONS.contains(lower)) {
+            unsupported(f, s, action, instrument(f), date(f, s));
+        } else if (lower.contains("interest") || lower.equals("dividend adjustment")) {
+            out.skipped(f.line, "UNSUPPORTED_ACTION", "'" + action + "' is not imported (lending income and adjustments need "
+                    + "checking by hand)", Severity.WARNING);
         } else {
-            String why = lower.contains("interest") ? "Interest income belongs to a different tax form (not supported yet)"
-                    : "Action '" + action + "' is not recognised";
-            out.skipped(line, lower.contains("interest") ? "UNSUPPORTED_ACTION" : "UNKNOWN_ACTION", why, Severity.WARNING);
+            throw new RowError("UNKNOWN_ACTION", "Action '" + action + "' is not recognised; nothing was imported for this row");
         }
     }
 
     // ---- trades -----------------------------------------------------------------------------------------------
 
-    private void trade(Fields f, String timeColumn, int line, ImportResult.Builder out, EntryIds ids, boolean buy, List<String> unknownFeeColumns, ZoneId zone) {
+    private void trade(Fields f, State s, boolean buy) {
+        ImportResult.Builder out = s.out();
         Instrument ins = instrument(f);
-        LocalDate date = date(f.require(timeColumn), timeColumn, zone);
+        LocalDate date = date(f, s);
         BigDecimal qty = f.number("No. of shares", true);
         if (qty.signum() <= 0) throw new RowError("INVALID_QUANTITY", "No. of shares must be positive, got " + qty.toPlainString());
         BigDecimal rawPrice = f.number("Price / share", true);
+        if (!buy && rawPrice.signum() == 0) {
+            throw new RowError("ZERO_PRICE_SALE", "A sale at price 0 is how Trading 212 books a takeover paid in shares or a "
+                    + "write-off; enter the disposal with its market value and date by hand");
+        }
         String rawCurrency = f.require("Currency (Price / share)");
         BigDecimal rate = f.number("Exchange rate", false);
-        BigDecimal fee = f.number("Currency conversion fee", false);
-        String feeCurrency = fee == null ? null : f.require("Currency (Currency conversion fee)");
 
         BigDecimal price = rawPrice;
         String currency = rawCurrency;
-        if (rawCurrency.equals("GBX")) { // pence: 1 GBP = 100 GBX, and ECB publishes GBP
+        if (rawCurrency.equals("GBX")) { // pence: 1 GBP = 100 GBX, and rates are published for GBP
             price = rawPrice.movePointLeft(2);
             currency = "GBP";
         }
 
-        String id = f.get("ID").isEmpty() ? ids.derive("T", f.get(timeColumn), ins.key(), qty.toPlainString(), rawPrice.toPlainString()) : f.get("ID");
-        Trade t = new Trade(id, BROKER, ACCOUNT, date, out.ref(line), ins, buy ? Trade.Side.BUY : Trade.Side.SELL,
-                qty, price, currency, fee, feeCurrency);
-        out.mapped(line, t);
-
-        checkTradeTotal(f, line, out, buy, qty, rawPrice, rate, fee, feeCurrency);
-        for (String column : unknownFeeColumns) {
-            if (!f.get(column).isEmpty()) {
-                out.diagnostic(Diagnostic.warning("UNKNOWN_COST_COLUMN", "Column '" + column + "' has a value (" + f.get(column)
-                        + ") that is not included in the cost or proceeds of this trade", out.ref(line)));
+        // One fee per trade in the ledger: add up the cost columns sharing the currency of the first one.
+        BigDecimal fee = null;
+        String feeCurrency = null;
+        List<String> leftOut = new ArrayList<>();
+        for (String column : COST_COLUMNS) {
+            BigDecimal amount = f.number(column, false);
+            if (amount == null || amount.signum() == 0) continue;
+            String amountCurrency = f.require("Currency (" + column + ")");
+            if (amountCurrency.equals("GBX")) {
+                amount = amount.movePointLeft(2);
+                amountCurrency = "GBP";
+            }
+            if (fee == null) {
+                fee = amount;
+                feeCurrency = amountCurrency;
+            } else if (amountCurrency.equals(feeCurrency)) {
+                fee = fee.add(amount);
+            } else {
+                leftOut.add(column + " " + amount.toPlainString() + " " + amountCurrency);
             }
         }
+
+        String id = entryId(f, s, "T", ins.key(), qty.toPlainString(), rawPrice.toPlainString());
+        Trade t = new Trade(id, BROKER, ACCOUNT, date, out.ref(f.line), ins, buy ? Trade.Side.BUY : Trade.Side.SELL,
+                qty, price, currency, fee, feeCurrency);
+        out.mapped(f.line, t);
+
+        if (leftOut.isEmpty()) {
+            checkTradeTotal(f, out, buy, qty, rawPrice, rate, fee, feeCurrency);
+        } else {
+            out.diagnostic(Diagnostic.warning("FEE_NOT_INCLUDED", "Costs in a second currency are not part of this trade's fee: "
+                    + String.join(", ", leftOut), out.ref(f.line)));
+        }
+        reportUnknownColumns(f, s);
     }
 
     /** Trading 212's own arithmetic as a plausibility check of what we parsed; never changes the entry. */
-    private void checkTradeTotal(Fields f, int line, ImportResult.Builder out, boolean buy, BigDecimal qty, BigDecimal rawPrice,
+    private void checkTradeTotal(Fields f, ImportResult.Builder out, boolean buy, BigDecimal qty, BigDecimal rawPrice,
                                  BigDecimal rate, BigDecimal fee, String feeCurrency) {
         BigDecimal total = f.get("Total").isEmpty() ? null : f.number("Total", true);
         String totalCurrency = f.get("Currency (Total)");
         if (total == null || rate == null || rate.signum() <= 0) return;
         if (fee != null && !totalCurrency.equals(feeCurrency)) return;
-        BigDecimal gross = qty.multiply(rawPrice).divide(rate, 10, java.math.RoundingMode.HALF_UP);
+        BigDecimal gross = qty.multiply(rawPrice).divide(rate, 10, RoundingMode.HALF_UP);
         BigDecimal feeInTotal = fee == null ? BigDecimal.ZERO : fee;
         BigDecimal expected = buy ? gross.add(feeInTotal) : gross.subtract(feeInTotal);
         if (expected.subtract(total).abs().compareTo(TRADE_TOTAL_TOLERANCE) > 0) {
             out.diagnostic(Diagnostic.warning("TOTAL_MISMATCH", "Trading 212 reports a total of " + total.toPlainString() + " "
                     + totalCurrency + " but shares x price / exchange rate " + (buy ? "+" : "-") + " fee gives "
-                    + expected.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + "; check the row", out.ref(line)));
+                    + expected.setScale(2, RoundingMode.HALF_UP).toPlainString() + "; check the row", out.ref(f.line)));
         }
     }
 
     // ---- dividends --------------------------------------------------------------------------------------------
 
-    private void dividend(Fields f, String timeColumn, int line, ImportResult.Builder out, EntryIds ids, String label, ZoneId zone) {
+    private void dividend(Fields f, State s, String label) {
+        ImportResult.Builder out = s.out();
+        int line = f.line;
         String lowerLabel = label.toLowerCase(Locale.ROOT);
         if (!DIVIDEND_LABELS.contains(lowerLabel)) {
             out.skipped(line, "UNSUPPORTED_DIVIDEND_TYPE", "Dividend type '" + label + "' is not imported (return of capital, bonus and "
-                    + "similar are not plain dividend income); declare it by hand", Severity.WARNING);
+                    + "similar may not be plain dividend income); declare it by hand", Severity.WARNING);
             return;
         }
         Instrument ins = instrument(f);
-        if (ins.isin() == null) throw new RowError("MISSING_ISIN", "Dividend row without a valid ISIN");
-        LocalDate date = date(f.require(timeColumn), timeColumn, zone);
+        LocalDate date = date(f, s);
         BigDecimal qty = f.number("No. of shares", true);
         BigDecimal perShare = f.number("Price / share", true);
         String rawCurrency = f.require("Currency (Price / share)");
         BigDecimal rate = f.number("Exchange rate", false);
         BigDecimal wht = f.number("Withholding tax", false);
-        String whtCurrency = f.get("Currency (Withholding tax)");
-
-        BigDecimal gross = qty.multiply(perShare);
-        String currency = rawCurrency;
-        if (rawCurrency.equals("GBX")) {
-            gross = gross.movePointLeft(2);
-            currency = "GBP";
-        }
         if (wht == null) wht = BigDecimal.ZERO;
         if (wht.signum() < 0) throw new RowError("NEGATIVE_WITHHOLDING", "Withholding tax " + wht.toPlainString()
                 + " is negative (a refund?); handle manually");
-        if (wht.signum() != 0 && !whtCurrency.equals(rawCurrency)) {
-            throw new RowError("WITHHOLDING_CURRENCY", "Withholding tax is in " + whtCurrency + " but the dividend is in " + rawCurrency);
-        }
-        BigDecimal withholding = rawCurrency.equals("GBX") ? wht.movePointLeft(2) : wht;
 
-        String id = ids.derive("DIV", f.get(timeColumn), ins.key(), qty.toPlainString(), perShare.toPlainString());
-        DividendPayment d = new DividendPayment(id, BROKER, ACCOUNT, date, out.ref(line), ins, gross, withholding, currency,
-                ins.isin().substring(0, 2));
+        boolean pence = rawCurrency.equals("GBX");
+        String currency = pence ? "GBP" : rawCurrency;
+        BigDecimal net = qty.multiply(perShare);
+        if (pence) net = net.movePointLeft(2);
+        BigDecimal withholding = BigDecimal.ZERO;
+        if (wht.signum() != 0) {
+            String whtCurrency = f.get("Currency (Withholding tax)");
+            boolean whtPence = whtCurrency.equals("GBX");
+            if (!(whtPence ? "GBP" : whtCurrency).equals(currency)) {
+                throw new RowError("WITHHOLDING_CURRENCY", "Withholding tax is in " + whtCurrency + " but the dividend is in "
+                        + rawCurrency + ", so the gross dividend cannot be derived");
+            }
+            withholding = whtPence ? wht.movePointLeft(2) : wht;
+        }
+
+        String id = s.ids().derive("DIV", f.get(s.timeColumn()), ins.key(), qty.toPlainString(), perShare.toPlainString());
+        DividendPayment d = new DividendPayment(id, BROKER, ACCOUNT, date, out.ref(line), ins, net.add(withholding), withholding,
+                currency, ins.isin().substring(0, 2));
         out.mapped(line, d);
 
-        checkDividendTotal(f, line, out, rawCurrency, qty.multiply(perShare), rate);
+        checkDividendTotal(f, out, rawCurrency, qty.multiply(perShare), rate);
         if (lowerLabel.equals("dividend manufactured payment")) {
             out.diagnostic(Diagnostic.warning("PAYMENT_IN_LIEU", "Manufactured payment for " + ins.key()
                     + " (paid instead of a dividend on lent shares) is treated as a dividend; confirm its tax treatment", out.ref(line)));
         }
+        reportUnknownColumns(f, s);
     }
 
-    /** Total is the gross dividend in EUR rounded to cents, rate = EUR per unit of the dividend currency. */
-    private void checkDividendTotal(Fields f, int line, ImportResult.Builder out, String currency, BigDecimal gross, BigDecimal rate) {
+    /** Total is the dividend paid (after withholding) in EUR, rate = EUR per unit of the dividend currency. */
+    private void checkDividendTotal(Fields f, ImportResult.Builder out, String currency, BigDecimal net, BigDecimal rate) {
         if (currency.equals("GBX") || rate == null || f.get("Total").isEmpty() || !f.get("Currency (Total)").equals("EUR")) return;
-        BigDecimal expected = gross.multiply(rate);
+        BigDecimal expected = net.multiply(rate);
         BigDecimal total = f.number("Total", true);
         if (expected.subtract(total).abs().compareTo(DIVIDEND_TOTAL_TOLERANCE) > 0) {
             out.diagnostic(Diagnostic.warning("TOTAL_MISMATCH", "Trading 212 reports a dividend total of " + total.toPlainString()
                     + " EUR but shares x dividend per share x exchange rate gives "
-                    + expected.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + "; check the row", out.ref(line)));
+                    + expected.setScale(2, RoundingMode.HALF_UP).toPlainString() + "; check the row", out.ref(f.line)));
         }
     }
 
     // ---- interest ---------------------------------------------------------------------------------------------
 
     /** Interest on cash: the amount is the {@code Total} in the account currency; Trading 212 does not state the paying entity's country. */
-    private void interest(Fields f, String timeColumn, int line, ImportResult.Builder out, EntryIds ids, ZoneId zone) {
-        LocalDate date = date(f.require(timeColumn), timeColumn, zone);
+    private void interest(Fields f, State s) {
+        LocalDate date = date(f, s);
         BigDecimal total = f.number("Total", true);
         String currency = f.require("Currency (Total)");
         if (total.signum() < 0) throw new RowError("NEGATIVE_INTEREST", "Interest on cash is negative (" + total.toPlainString() + "); handle manually");
-        String id = f.get("ID").isEmpty() ? ids.derive("INT", f.get(timeColumn), total.toPlainString(), currency) : f.get("ID");
-        out.mapped(line, new InterestPayment(id, BROKER, ACCOUNT, date, out.ref(line), total, BigDecimal.ZERO, currency, "Trading 212", null, "Interest on cash"));
+        String id = entryId(f, s, "INT", total.toPlainString(), currency);
+        s.out().mapped(f.line, new InterestPayment(id, BROKER, ACCOUNT, date, s.out().ref(f.line), total, BigDecimal.ZERO,
+                currency, "Trading 212", null, "Interest on cash"));
+        reportUnknownColumns(f, s);
     }
 
     // ---- corporate actions ------------------------------------------------------------------------------------
 
-    private void corporateAction(Fields f, String timeColumn, int line, ImportResult.Builder out, EntryIds ids, String action, ZoneId zone) {
-        Instrument ins = instrument(f);
-        LocalDate date = date(f.require(timeColumn), timeColumn, zone);
-        String description = action + (f.get("No. of shares").isEmpty() ? "" : " (" + f.get("No. of shares") + " shares)");
-        // The export does not give the ratio, so a split cannot be applied automatically: carry it as unsupported.
-        CorporateAction a = new CorporateAction(ids.derive("CA", f.get(timeColumn), ins.key(), action, f.get("No. of shares")), BROKER, ACCOUNT,
-                date, out.ref(line), ins, CorporateAction.Type.UNSUPPORTED, null, null, description);
-        out.mapped(line, a);
+    private void unsupported(Fields f, State s, String action, Instrument ins, LocalDate date) {
+        String shares = f.get("No. of shares");
+        String description = action + (shares.isEmpty() ? "" : " (" + shares + " shares)");
+        CorporateAction a = new CorporateAction(s.ids().derive("CA", f.get(s.timeColumn()), ins.key(), action, shares), BROKER,
+                ACCOUNT, date, s.out().ref(f.line), ins, CorporateAction.Type.UNSUPPORTED, null, null, description);
+        s.out().mapped(f.line, a);
+    }
+
+    /** A close row (position before) and an open row (position after) make one split; anything else stays unsupported. */
+    private void split(List<SplitRow> rows, State s) {
+        List<SplitRow> open = rows.stream().filter(SplitRow::open).toList();
+        List<SplitRow> close = rows.stream().filter(r -> !r.open()).toList();
+        if (open.size() != 1 || close.size() != 1) {
+            rows.forEach(r -> unsupported(r.fields(), s, r.fields().get("Action"), r.instrument(), r.date()));
+            return;
+        }
+        SplitRow after = open.get(0), before = close.get(0);
+        SplitRatio ratio = SplitRatio.of(before.quantity(), after.quantity(), SPLIT_TOLERANCE);
+        CorporateAction a = new CorporateAction(s.ids().derive("CA", before.fields().get(s.timeColumn()), before.instrument().key(),
+                "split", before.quantity().toPlainString(), after.quantity().toPlainString()), BROKER, ACCOUNT, before.date(),
+                s.out().ref(before.fields().line), before.instrument(), CorporateAction.Type.SPLIT, ratio.newQuantity(), ratio.oldQuantity(),
+                "Stock split: " + before.quantity().toPlainString() + " shares became " + after.quantity().toPlainString());
+        s.out().mapped(before.fields().line, a);
+        s.out().merged(after.fields().line, before.fields().line, "SPLIT_PAIRED", "Split ratio " + ratio.newQuantity().toPlainString() + " for "
+                + ratio.oldQuantity().toPlainString() + " derived from the positions before and after");
     }
 
     // ---- helpers ----------------------------------------------------------------------------------------------
@@ -325,6 +449,10 @@ public final class Trading212Adapter implements BrokerAdapter {
         String name = f.get("Name");
         Instrument.AssetClass cls = ETF_NAME.matcher(name).find() ? Instrument.AssetClass.ETF : Instrument.AssetClass.STOCK;
         return new Instrument(isin, f.get("Ticker").isEmpty() ? isin : f.get("Ticker"), name.isEmpty() ? null : name, cls);
+    }
+
+    private static LocalDate date(Fields f, State s) {
+        return date(f.require(s.timeColumn()), s.timeColumn(), s.zone());
     }
 
     /**

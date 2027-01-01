@@ -42,6 +42,15 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
     private static final Set<String> UNSUPPORTED_SECTIONS = Set.of("Securities Lent",
             "Stock Yield Enhancement Program Securities Lent Activity",
             "Stock Yield Enhancement Program Securities Lent Interest Details", "Grant Activity");
+    /** Summaries, balances and legends that carry nothing a declaration needs. Any other section raises a WARNING. */
+    private static final Set<String> IGNORED_SECTIONS = Set.of("Net Asset Value", "Change in NAV",
+            "Mark-to-Market Performance Summary", "Realized & Unrealized Performance Summary",
+            "Month & Year to Date Performance Summary", "Time Weighted Rate of Return", "Total P/L for Statement Period",
+            "Cash Report", "Forex Balances", "Open Positions", "Net Stock Position Summary",
+            "Collateral for Customer Borrowing", "Location of Customer Assets, Positions and Money",
+            "Deposits & Withdrawals", "Change in Dividend Accruals", "Interest Accruals", "Commission Details",
+            "Fees", "Borrow Fee Details", "Codes", "Notes", "Legal Notes", "Notes/Legal Notes");
+    private static final Pattern CREDIT_INTEREST_MONTH = Pattern.compile("Credit Interest for ([A-Z][a-z]{2}-\\d{4})");
 
     @Override public String id() { return ID; }
 
@@ -133,7 +142,9 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
                 }
             } else if (r.section().equals("Financial Instrument Information") && r.get("Asset Category").equals("Stocks")) {
                 String id = r.get("Security ID");
-                fii.putIfAbsent(r.get("Symbol"), new Fii(ISIN.matcher(id).matches() ? id : null, r.get("Description"), r.get("Type")));
+                Fii info = new Fii(ISIN.matcher(id).matches() ? id : null, r.get("Description"), r.get("Type"));
+                // "A, B" lists the names one instrument trades under
+                for (String symbol : r.get("Symbol").split(",")) fii.putIfAbsent(symbol.trim(), info);
             }
         }
         if (account == null) {
@@ -147,11 +158,15 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
         EntryIds ids = new EntryIds("ibkr");
         List<Pending> dividends = new ArrayList<>();
         List<Pending> withholdings = new ArrayList<>();
+        List<Rec> interest = new ArrayList<>();
+        List<Rec> interestTax = new ArrayList<>();
 
         // Pass 2: row by row.
         for (Rec r : recs) {
             try {
-                handle(r, out, account, brokerName, fii, ids, hasOrderRows, dividends, withholdings);
+                if (isInterestTax(r)) interestTax.add(r);
+                else if (r.section().equals("Interest") && r.kind().equals("Data") && r.fields() != null) interest.add(r);
+                else handle(r, out, account, fii, ids, hasOrderRows, dividends, withholdings);
             } catch (RowError e) {
                 out.failed(r.line(), e.code, e.getMessage());
             } catch (IllegalArgumentException e) {
@@ -159,10 +174,11 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
             }
         }
         joinDividends(out, account, fii, ids, dividends, withholdings);
+        joinInterest(out, account, ids, brokerName, interest, interestTax);
         return out.build(recs.size());
     }
 
-    private void handle(Rec r, ImportResult.Builder out, String account, String brokerName, Map<String, Fii> fii, EntryIds ids,
+    private void handle(Rec r, ImportResult.Builder out, String account, Map<String, Fii> fii, EntryIds ids,
                         boolean hasOrderRows, List<Pending> dividends, List<Pending> withholdings) {
         String section = r.section();
         switch (r.kind()) {
@@ -185,8 +201,11 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
             } else if (section.equals("Account Information") || section.equals("Financial Instrument Information")
                     || section.equals("Statement")) {
                 out.skipped(r.line(), "METADATA", "Used as metadata, produces no entry");
-            } else {
+            } else if (IGNORED_SECTIONS.contains(section)) {
                 out.skipped(r.line(), "NOT_TAX_RELEVANT", "Section '" + section + "' does not affect the tax declarations");
+            } else {
+                out.skipped(r.line(), "UNKNOWN_SECTION", "Section '" + section + "' is not known to this importer; check that "
+                        + "it holds nothing to declare", Severity.WARNING);
             }
             return;
         }
@@ -204,7 +223,6 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
             }
             case "Corporate Actions" -> corporateAction(r, out, account, fii, ids);
             case "Transfers" -> transfer(r, out, account, fii, ids);
-            case "Interest" -> interest(r, out, account, ids, brokerName);
             default -> throw new IllegalStateException(section);
         }
     }
@@ -238,13 +256,19 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
         BigDecimal price = number(require(r, "T. Price"), "T. Price");
         String currency = require(r, "Currency");
         if (qty.signum() == 0) throw new RowError("ZERO_QUANTITY", "Trade with quantity 0");
-        BigDecimal fee = r.get("Comm/Fee").isEmpty() ? BigDecimal.ZERO : number(r.get("Comm/Fee"), "Comm/Fee").abs();
+        // IBKR writes a charge as a negative number; a positive one is a rebate, which is not a cost.
+        BigDecimal commission = r.get("Comm/Fee").isEmpty() ? BigDecimal.ZERO : number(r.get("Comm/Fee"), "Comm/Fee");
+        BigDecimal fee = commission.signum() < 0 ? commission.negate() : BigDecimal.ZERO;
         Fii info = fii.get(symbol);
         Trade.Side side = qty.signum() > 0 ? Trade.Side.BUY : Trade.Side.SELL;
         String id = ids.derive(account, "T", symbol, raw, qty.toPlainString(), price.toPlainString());
         Trade t = new Trade(id, BROKER, account, date, out.ref(r.line()), instrument(symbol, null, info), side,
                 qty.abs(), price, currency, fee, currency);
         out.mapped(r.line(), t);
+        if (commission.signum() > 0) {
+            out.diagnostic(Diagnostic.warning("COMMISSION_REBATE", "Commission of " + commission.toPlainString() + " " + currency
+                    + " was credited to you; the trade is recorded with no fee", out.ref(r.line())));
+        }
         if (List.of(r.get("Code").split(";")).contains("Ca")) {
             out.diagnostic(Diagnostic.warning("CANCELLED_TRADE", "Trade flagged as cancelled (code Ca); check that the "
                     + "cancelling counter-trade is in the statement", out.ref(r.line())));
@@ -338,12 +362,41 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
 
     // ---- Interest ---------------------------------------------------------------------------------------------
 
+    private static boolean isInterestTax(Rec r) {
+        return r.section().equals("Withholding Tax") && r.kind().equals("Data") && r.get("Description").contains("Credit Interest")
+                && !DESC_INSTRUMENT.matcher(r.get("Description")).matches();
+    }
+
+    /** What ties a withholding line to its interest: the currency and the month the interest is for, else the date. */
+    private static String interestKey(Rec r) {
+        Matcher m = CREDIT_INTEREST_MONTH.matcher(r.get("Description"));
+        return r.get("Currency") + "|" + (m.find() ? m.group(1) : r.get("Date"));
+    }
+
     /**
-     * Credit interest (positive amounts) becomes an InterestPayment paid by the broker entity named in the statement. Interest
-     * charged to the account (negative) is not income and is skipped; per-currency totals are skipped. The payer's country is
-     * not stated and is not inferred from the entity's name.
+     * Credit interest (positive amounts) becomes an InterestPayment paid by the broker entity named in the statement, with the
+     * tax withheld on it. Interest charged to the account (negative) is not income and is skipped; per-currency totals are
+     * skipped. The payer's country is not stated and is not inferred from the entity's name.
      */
-    private void interest(Rec r, ImportResult.Builder out, String account, EntryIds ids, String brokerName) {
+    private void joinInterest(ImportResult.Builder out, String account, EntryIds ids, String brokerName, List<Rec> interest,
+                              List<Rec> taxes) {
+        Map<String, List<Rec>> taxByKey = new LinkedHashMap<>();
+        for (Rec t : taxes) taxByKey.computeIfAbsent(interestKey(t), k -> new ArrayList<>()).add(t);
+        for (Rec r : interest) {
+            try {
+                interest(r, out, account, ids, brokerName, taxByKey);
+            } catch (RowError e) {
+                out.failed(r.line(), e.code, e.getMessage());
+            } catch (IllegalArgumentException e) {
+                out.failed(r.line(), "INVALID_VALUE", e.getMessage());
+            }
+        }
+        taxByKey.values().forEach(rows -> rows.forEach(t -> out.failed(t.line(), "WHT_WITHOUT_INTEREST",
+                "No credit interest in this statement to attach this withholding tax to: " + t.get("Description"))));
+    }
+
+    private void interest(Rec r, ImportResult.Builder out, String account, EntryIds ids, String brokerName,
+                          Map<String, List<Rec>> taxByKey) {
         String currency = r.get("Currency");
         if (!currency.matches("[A-Z]{3}")) {
             out.skipped(r.line(), "TOTAL_ROW", "Currency total line in 'Interest'");
@@ -357,8 +410,19 @@ public final class IbkrActivityAdapter implements BrokerAdapter {
                     ? "Interest charged to the account is not income: " + description : "Zero interest: " + description);
             return;
         }
+        List<Rec> taxes = taxByKey.getOrDefault(interestKey(r), List.of());
+        BigDecimal withheld = BigDecimal.ZERO;
+        for (Rec t : taxes) withheld = withheld.subtract(number(require(t, "Amount"), "Amount"));
+        if (withheld.signum() < 0) {
+            withheld = BigDecimal.ZERO; // a net refund stays in taxByKey and fails there
+            taxes = List.of();
+        }
         out.mapped(r.line(), new InterestPayment(ids.derive(account, "INT", date.toString(), currency, amount.toPlainString(), description), BROKER, account, date,
-                out.ref(r.line()), amount, BigDecimal.ZERO, currency, brokerName, null, description));
+                out.ref(r.line()), amount, withheld, currency, brokerName, null, description));
+        if (!taxes.isEmpty()) {
+            taxByKey.remove(interestKey(r));
+            taxes.forEach(t -> out.merged(t.line(), r.line(), "WITHHOLDING_JOINED", "Withholding tax joined to its interest"));
+        }
     }
 
     // ---- Corporate actions and transfers ---------------------------------------------------------------------

@@ -4,8 +4,8 @@ A profile is a JSON file that tells the generic engine how a one-row-per-event C
 fixing a broker is a configuration change you can check in minutes, once you have a file of that broker.
 
 ```
-opendavki describe statement.csv --profile profiles/draft/revolut-trading-draft.json   # does the header fit? what does the file look like?
-opendavki profiles profiles/draft/*.json                                              # validate profile files
+opendavki describe statement.csv --profile my-profile.json            # does the header fit? what does the file look like?
+opendavki profiles my-profile.json                                                    # validate profile files
 opendavki import statement.csv --profile my-profile.json -o ledger.json
 ```
 
@@ -41,16 +41,7 @@ opendavki import statement.csv --profile my-profile.json -o ledger.json
 
 ## Limits
 
-One file, one row per event. Not supported: several files that must be joined (DEGIRO keeps dividends in a separate Account
-statement), several rows that make one event (IBKR-style sections), spreadsheets (`.xlsx`) and PDFs, values that must be parsed
+One file, one row per event. Not supported: several files that must be joined, several rows that make one event (IBKR-style sections), spreadsheets (`.xlsx`) and PDFs, values that must be parsed
 out of free text (XTB comments). Those need a Java adapter (docs/adapters.md).
 
-## Shipped drafts
-
-| Profile | Written from | Known gaps |
-|---|---|---|
-| `profiles/draft/revolut-trading-draft.json` | recalled layout (`Date, Ticker, Type, Quantity, Price per share, Total Amount, Currency`, currency-prefixed amounts) | no ISIN column (use the instrument master); dividends are skipped because the statement is believed to show them net of withholding; layouts have changed over time |
-| `profiles/draft/degiro-transactions-draft.json` | recalled layout (English headers, unnamed currency columns, decimal comma, `dd-MM-yyyy`) | trades only; dividends live in the Account statement; the export language changes the headers |
-
-Both come with synthetic examples in `examples/drafts/` and a test that keeps them working on those examples. Neither has met
-a real file. If one does not fit yours, `describe` tells you exactly where it differs.
+No profiles are shipped: every broker with a known layout has its own adapter.

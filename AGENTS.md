@@ -20,10 +20,9 @@ backend/cli             picocli command line, local web server (`serve`), shaded
 backend/desktop         JavaFX WebView shell over the same server/UI; reuses the CLI jar, adds no tax logic
 frontend/               Vue 3 web interface (Vite modern build + IIFE WebView build); `npm test`, `node e2e/smoke.cjs`
 packaging/              jpackage app-image scripts, runtime README and third-party notices
-profiles/draft/         DRAFT broker profiles (JSON) for the generic profile engine
 schemas/                official FURS XSDs, byte-for-byte, with SHA256SUMS. Never edit.
 examples/               synthetic report inputs
-docs/                   adapters.md, profiles.md, generic-csv.md, ibkr.md, trading212.md, fx.md, tax-engine.md, web-interface.md, desktop.md, BACKLOG.md, BLOCKERS.md
+docs/                   adapters.md, profiles.md, generic-csv.md, one <broker>.md per adapter, fx.md, tax-engine.md, web-interface.md, desktop.md, BACKLOG.md, BLOCKERS.md
 build.ps1 / build.sh    one-command source build (web UI + Maven)
 run.ps1 / run.sh        launch the built jar
 .mvn/, mvnw, mvnw.cmd   Maven Wrapper

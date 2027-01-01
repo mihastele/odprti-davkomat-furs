@@ -20,6 +20,7 @@ public record FxConfig(FxSource source, Path cacheDir, String ecbUrl, String bsi
     }
 
     public static final String DEFAULT_ECB_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.xml";
+    public static final String DEFAULT_BSI_URL = "https://www.bsi.si/_data/tecajnice/dtecbs-l.xml";
 
     public static FxConfig defaults() {
         return from(Map.of());
@@ -31,7 +32,7 @@ public record FxConfig(FxSource source, Path cacheDir, String ecbUrl, String bsi
 
     public static FxConfig from(Map<String, String> env) {
         FxSource source;
-        String s = env.getOrDefault("OPENDAVKI_FX_SOURCE", "ECB").trim();
+        String s = env.getOrDefault("OPENDAVKI_FX_SOURCE", "BSI").trim();
         try {
             source = FxSource.valueOf(s.toUpperCase(java.util.Locale.ROOT));
         } catch (IllegalArgumentException e) {
@@ -56,7 +57,7 @@ public record FxConfig(FxSource source, Path cacheDir, String ecbUrl, String bsi
         return new FxConfig(source,
                 cache.isEmpty() ? AppPaths.current().fxCacheDir() : Path.of(cache),
                 blankTo(env.get("OPENDAVKI_FX_ECB_URL"), DEFAULT_ECB_URL),
-                blankTo(env.get("OPENDAVKI_FX_BSI_URL"), null),
+                blankTo(env.get("OPENDAVKI_FX_BSI_URL"), DEFAULT_BSI_URL),
                 file.isEmpty() ? null : Path.of(file),
                 policy, lookback);
     }

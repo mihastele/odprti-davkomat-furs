@@ -3,9 +3,24 @@
 `TaxEngine.compute(ledger, year, taxpayer)` turns a ledger into the Doh-KDVP and Doh-Div inputs for one tax year and
 an audit trail. CLI: `opendavki report ledger.json --year 2024 --tax-number 12345678`.
 
-> **Verification status:** tested only with synthetic cases whose expected values were worked out by hand. The rules
-> marked *assumption* are not verified against ZDoh-2 or FURS instructions (see [BACKLOG.md](BACKLOG.md), T-xx, X-xx).
+> **Verification status:** tested with synthetic cases worked out by hand and, for the 30-day loss rule, with FURS's own
+> examples. No result has been compared with eDavki or an assessed declaration. Rules marked *assumption* are not verified
+> (see [BACKLOG.md](BACKLOG.md), T-xx, X-xx).
 > eDavki computes the declared gains itself from the sheet rows; the gains we print are an audit cross-check.
+
+## Sources
+
+Read on 2027-01-01 from the FURS instructions linked on eDavki and fu.gov.si:
+
+| Rule | Source |
+|---|---|
+| Foreign amounts are converted at the Banka Slovenije rate of the day of acquisition, disposal or receipt | *Navodilo* for Doh-KDVP, Doh-Div and Doh-Obr; ZDoh-2 arts. 16(6), 98(8), 99(3) |
+| F10 (column 10) is "DA" when the loss may reduce the tax base, "NE" when the 30-day rule blocks it | *Navodilo* for Doh-KDVP |
+| Which quantities the 30-day rule blocks | FURS, *Dobiček iz kapitala – pravilo navidezne odsvojitve kapitala* (2015) |
+| Costs are a flat 1 % of acquisition value plus 1 % of disposal value | ZDoh-2 arts. 98(7), 99(2) (unofficial consolidated text); FURS page on selling securities |
+| Gains are tax-free after 15 years of holding (sales from 2022) | eDavki page for Doh-KDVP |
+| Dividend type 1 = dividend, 4 = investment fund distribution (other than interest) | *Navodilo* for Doh-Div |
+| Interest type codes: 3 = deposits in non-EU banks, 4 = similar financial claims, 7 = fund income paid as interest | *Navodilo* for Doh-Obr |
 
 ## What it does
 
@@ -14,10 +29,11 @@ an audit trail. CLI: `opendavki report ledger.json --year 2024 --tax-number 1234
 2. **One FIFO pool per instrument (ISIN)**, across all brokers, accounts and years. Lots are ordered by acquisition date.
    Sales consume the oldest lots first; every slice becomes a `LotMatch` (sale line, lot line, quantity, unit cost,
    unit proceeds, gain).
-3. **EUR conversion** per entry with the rate of the transaction date from the configured source (`docs/fx.md`; weekends
+3. **EUR conversion** per entry with the rate of the transaction date from the configured source, Banka Slovenije by default (`docs/fx.md`; weekends
    use the previous rate and say so). Every rate used is recorded (`RateUse`). Gains and unit values keep 12 decimals.
-4. **Fees** (`OPENDAVKI_INCLUDE_FEES`, default `true`): the fee share per unit is added to the purchase cost and deducted
-   from the sale value. *Assumption (T-01).*
+4. **Fees** (`OPENDAVKI_INCLUDE_FEES`, default `false`): left out, because eDavki applies the flat 1 % + 1 % itself and the
+   law lists no actual commissions. When switched on, the fee share per unit is added to the purchase cost and deducted from
+   the sale value.
 5. **Splits, reverse splits and conversions** restate lots (quantity x new/old, unit cost / (new/old)); conversions also move them to the new instrument and carry dates and total cost over. The same action reported by several brokers is applied once. See [corporate-actions.md](corporate-actions.md).
 6. **Transfers.** An outgoing and an incoming transfer of the same quantity between different accounts within 10 days are
    paired and change nothing (lots keep their original date and cost). An unpaired incoming transfer needs acquisition
@@ -29,7 +45,15 @@ an audit trail. CLI: `opendavki report ledger.json --year 2024 --tax-number 1234
    final stock is checked against the FIFO pool (`INTERNAL_INCONSISTENCY` if they differ). *Representation is an
    assumption (T-03).*
 8. **Doh-Div**: each dividend converted at its payment date, gross and foreign tax separately, never netted with gains.
-   Country = source country of the payment (withholding country, else ISIN prefix).
+   Country = source country of the payment (withholding country, else ISIN prefix). Type `4` for instruments classed as ETF
+   or fund (WARNING `FUND_DISTRIBUTION`: interest distributions belong on Doh-Obr), otherwise `1`.
+9. **30-day rule (art. 97(5))**: a loss does not reduce the tax base as far as the same security was bought within 30 days
+   before or after the sale (purchases after year end count). Each replacement share blocks one sold share, in order of sale.
+   Loss sales carry F10; a partly blocked sale becomes two rows (`false` and `true`), with WARNING `LOSS_NOT_DEDUCTIBLE`.
+   `LOSS_WINDOW_OPEN` asks for statements up to 30 days after a late-December loss. `LOSS_RULE_CHECK` marks the one case the
+   FURS examples disagree on (older shares and part of a recent purchase sold together). Not checked: rights and obligations
+   to buy, and disposals to family members or to a company you hold 25 % of.
+10. **15 years**: a sale that takes shares held that long raises WARNING `HOLDING_PERIOD_EXEMPT`; the rows are not removed.
 
 ## Failure behaviour
 
@@ -51,7 +75,7 @@ the JSON keeps 12 decimals.
 
 ## Not covered
 
-Other sheet types, F10, per-item foreign tax, loss transfer, time-of-day ordering, corporate actions other than forward
+Other sheet types, per-item foreign tax, loss transfer, time-of-day ordering, corporate actions other than forward
 splits, payer address/tax number: see BACKLOG.
 
 ## Interest (Doh-Obr)

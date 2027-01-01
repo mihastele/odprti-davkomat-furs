@@ -123,12 +123,13 @@ public final class SettingsService {
 
     private static String defaultFor(String key) {
         return switch (key) {
-            case "OPENDAVKI_FX_SOURCE" -> "ECB";
+            case "OPENDAVKI_FX_SOURCE" -> "BSI";
             case "OPENDAVKI_FX_MISSING_DAY" -> "PREVIOUS";
             case "OPENDAVKI_FX_MAX_LOOKBACK_DAYS" -> "7";
             case "OPENDAVKI_FX_ECB_URL" -> FxConfig.DEFAULT_ECB_URL;
+            case "OPENDAVKI_FX_BSI_URL" -> FxConfig.DEFAULT_BSI_URL;
             case "OPENDAVKI_TIMEZONE" -> "UTC";
-            case "OPENDAVKI_INCLUDE_FEES" -> "true";
+            case "OPENDAVKI_INCLUDE_FEES" -> "false";
             default -> "";
         };
     }
@@ -145,9 +146,6 @@ public final class SettingsService {
         }
         if (fx.source() == FxSource.FILE && (env.getOrDefault("OPENDAVKI_FX_FILE", "").isBlank())) {
             throw new IllegalArgumentException("OPENDAVKI_FX_SOURCE=FILE needs OPENDAVKI_FX_FILE");
-        }
-        if (fx.source() == FxSource.BSI && (env.getOrDefault("OPENDAVKI_FX_BSI_URL", "").isBlank())) {
-            throw new IllegalArgumentException("OPENDAVKI_FX_SOURCE=BSI needs OPENDAVKI_FX_BSI_URL");
         }
         for (String key : List.of("OPENDAVKI_FX_FILE", "OPENDAVKI_INSTRUMENTS_FILE", "OPENDAVKI_OVERRIDES_FILE")) {
             String value = env.getOrDefault(key, "").trim();

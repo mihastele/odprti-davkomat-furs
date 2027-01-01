@@ -44,12 +44,16 @@ Principles:
 | Generic CSV adapter | ✅ |
 | Interactive Brokers (Activity Statement CSV) | 🟡 implemented, **unverified on real statements** |
 | Trading 212 (history CSV) | 🟡 implemented; layout and arithmetic checked against one real export ([docs](docs/trading212.md)) |
-| Revolut, DEGIRO (trades) | 🟠 **DRAFT** profiles recalled from memory, never seen a real file ([docs](docs/profiles.md)) |
-| Broker profiles: add a CSV broker with a JSON file, `describe` a layout without exposing data | ✅ engine; profiles themselves are drafts |
-| Exchange rates: ECB (default) / Bank of Slovenia / own CSV, configured in `.env` | 🟡 implemented and used by the tax engine; ECB download untested live |
+| Revolut (account + profit-and-loss statements) | 🟡 built from public descriptions, never seen a real file ([docs](docs/revolut.md)) |
+| Trade Republic (transaction export CSV) | 🟡 built from public descriptions, never seen a real file ([docs](docs/traderepublic.md)) |
+| N26 (order settlement PDF) | 🟡 buys and sells only, never seen a user's file ([docs](docs/n26.md)) |
+| DEGIRO (Transactions + Account CSV) | 🟡 built from public descriptions, never seen a real file ([docs](docs/degiro.md)) |
+| eToro (account statement XLSX, real shares and ETFs) | 🟡 built from public descriptions, never seen a real file ([docs](docs/etoro.md)) |
+| Broker profiles: add a CSV broker with a JSON file, `describe` a layout without exposing data | ✅ engine; no profiles are shipped |
+| Exchange rates: Bank of Slovenia (default) / ECB / own CSV, configured in `.env` | 🟡 implemented and used by the tax engine; both downloads run live once |
 | Tax engine: cross-broker FIFO, EUR conversion, fees, splits, reverse splits, conversions, ledger → Doh-KDVP/Doh-Div, audit trail | 🟡 implemented ([docs](docs/tax-engine.md)), verified only on hand-computed synthetic cases |
 | Audit report: every gain traced to sale and lot statement lines, every rate and dividend listed (Markdown + JSON) | 🟡 implemented ([docs](docs/tax-engine.md)); open-lot rows not itemised yet |
-| Trading 212, Revolut, Trade Republic, eToro, XTB, DEGIRO, Lightyear, N26 | ⬜ planned |
+| Lightyear, XTB, Saxo (trades only) | 🟡 built from public descriptions, never seen a real file ([docs](docs/lightyear.md), [XTB](docs/xtb.md), [Saxo](docs/saxo.md)) |
 | Vue 3 browser interface (local server, nothing uploaded) | 🟡 implemented ([docs](docs/web-interface.md)), tried in Chromium only |
 | Self-contained desktop launch (bundled UI, XSDs and JRE; app image for Windows, macOS and Linux) | 🟡 Windows built and smoke-tested locally; macOS/Linux built and launch-probed by CI ([docs](docs/desktop.md)) |
 | JavaFX desktop shell around the same UI | 🟡 packaged and smoke-tested on Windows/macOS/Linux by CI; manual UI interaction still unverified ([docs](docs/desktop.md)) |
@@ -133,27 +137,33 @@ environment variables override the file. `opendavki paths` prints the resolved p
 | `OPENDAVKI_HOME` | unset | Portable mode: config, cache, schema cache and rate cache live under this one directory (process environment only) |
 | `OPENDAVKI_ENV_FILE` | unset | Settings file to use instead of `./.env` (process environment only) |
 | `OPENDAVKI_SCHEMA_DIR` | unset | Official XSD directory to use instead of `./schemas` or the bundled copy (process environment only) |
-| `OPENDAVKI_FX_SOURCE` | `ECB` | `ECB`, `BSI` (Bank of Slovenia) or `FILE` (your own CSV) |
+| `OPENDAVKI_FX_SOURCE` | `BSI` | `BSI` (Bank of Slovenia), `ECB` or `FILE` (your own CSV) |
 | `OPENDAVKI_FX_MISSING_DAY` | `PREVIOUS` | use the latest earlier rate when a day has none, or `FAIL` |
 | `OPENDAVKI_FX_MAX_LOOKBACK_DAYS` | `7` | limit for the fallback above |
 | `OPENDAVKI_FX_CACHE_DIR` | user cache directory (`OpenDavki/fx`) | download cache; `./.opendavki/cache/fx` is still honoured when set explicitly |
-| `OPENDAVKI_FX_ECB_URL`, `_BSI_URL`, `_FILE` | ECB history URL, empty, empty | source locations |
+| `OPENDAVKI_FX_ECB_URL`, `_BSI_URL`, `_FILE` | ECB history URL, Bank of Slovenia history URL, empty | source locations |
 | `OPENDAVKI_INSTRUMENTS_FILE` | empty | CSV that fixes missing ISINs and asset classes ([docs/instrument-master.md](docs/instrument-master.md)) |
 | `OPENDAVKI_OVERRIDES_FILE` | empty | CSV that drops individual ledger entries, each with a reason ([docs/overrides.md](docs/overrides.md)) |
 | `OPENDAVKI_TIMEZONE` | `UTC` | zone used to turn timestamps with an offset into dates (Trading 212) |
 | `OPENDAVKI_INTEREST_TYPE_CODE` | _(unset)_ | Doh-Obr interest type code written on every interest row; unset omits it with a warning (unverified, D-12) |
-| `OPENDAVKI_INCLUDE_FEES` | `true` | add broker fees to purchase cost and deduct them from sale value (unverified rule, see docs/tax-engine.md) |
+| `OPENDAVKI_INCLUDE_FEES` | `false` | add broker fees to purchase cost and deduct them from sale value (off: eDavki applies a flat 1 % + 1 %) |
 
-Details, and why ECB is the default, in [docs/fx.md](docs/fx.md).
+Details, and why Bank of Slovenia is the default, in [docs/fx.md](docs/fx.md).
 
 ## Brokers
 
 | Priority | Platforms | Adapter |
 |---|---|---|
-| P0 | Interactive Brokers | 🟡 `ibkr` ([docs](docs/ibkr.md)) |
+| P0 | Interactive Brokers | 🟡 `ibkr-flex` (Flex Query XML), `ibkr` (Activity CSV) ([docs](docs/ibkr.md)) |
 | P0 | Trading 212 | 🟡 `trading212` ([docs](docs/trading212.md)) |
-| P0 | Revolut, DEGIRO | 🟠 draft profiles |
-| P0 | Trade Republic, eToro, XTB, Lightyear, N26 | ⬜ blocked on a sample, see [docs/BLOCKERS.md](docs/BLOCKERS.md) |
+| P0 | Revolut | 🟡 `revolut` ([docs](docs/revolut.md)) |
+| P0 | DEGIRO | 🟡 `degiro` ([docs](docs/degiro.md)) |
+| P0 | eToro | 🟡 `etoro` ([docs](docs/etoro.md)) |
+| P0 | Trade Republic | 🟡 `traderepublic` ([docs](docs/traderepublic.md)) |
+| P0 | N26 | 🟡 `n26` ([docs](docs/n26.md)) |
+| P0 | Lightyear | 🟡 `lightyear` ([docs](docs/lightyear.md)) |
+| P0 | XTB | 🟡 `xtb` ([docs](docs/xtb.md); no ISINs, use the instrument master) |
+| P1 | Saxo | 🟡 `saxo`, trades only ([docs](docs/saxo.md)) |
 | any | anything you can convert to the flat format | ✅ `generic` ([format](docs/generic-csv.md)) |
 
 Listing a platform means statement-import support is planned, not that it accepts Slovenian customers.
@@ -168,7 +178,6 @@ backend/cli             command-line tool and local web server (shaded jar)
 backend/desktop         JavaFX WebView shell around the same local UI (fat jar)
 frontend/               Vue 3 web interface; modern build and the WebView IIFE build
 packaging/              jpackage app-image scripts and runtime READMEs
-profiles/draft/         DRAFT broker profiles (JSON)
 schemas/                official FURS XSDs, byte-for-byte, with SHA256SUMS
 examples/               synthetic report inputs
 docs/                   adapter guide, format docs, FX, tax engine, desktop, backlog
@@ -190,12 +199,12 @@ sheet) are rejected instead of dropped, and a sale larger than the held quantity
 
 Full list with IDs and planned tickets: **[docs/BACKLOG.md](docs/BACKLOG.md)**. What is blocked on a decision, a document or a file of yours, and what to do about it: **[docs/BLOCKERS.md](docs/BLOCKERS.md)**.
 
-- **Tax engine unverified**: FIFO, EUR conversion, fee treatment and the sheet layout (open lots carried into the year, split restating) follow assumptions that are not confirmed against ZDoh-2/FURS and were tested only on hand-computed synthetic cases (T-01 to T-03, T-08, T-09).
-- **Tax engine gaps**: only plain `PLVP` sheets; no F10, per-item foreign tax or loss transfer; Doh-Div lacks payer address and tax number; an unsupported corporate action or a missing purchase excludes the instrument (T-04 to T-07, T-10, T-11).
+- **Tax engine unverified**: FIFO, EUR conversion and the sheet layout (open lots carried into the year, split restating) were tested only on hand-computed synthetic cases and FURS's 30-day examples (T-02, T-03, T-08, T-09).
+- **Tax engine gaps**: only plain `PLVP` sheets; no per-item foreign tax or loss transfer; the 30-day rule does not see family or own-company acquisitions; shares held 15 years are flagged, not removed; Doh-Div lacks payer address and tax number; an unsupported corporate action or a missing purchase excludes the instrument (T-04 to T-07, T-10, T-11).
 - **Never validated end to end**: generated XML has not been imported into eDavki or compared with a hand-prepared declaration (D-01).
-- **Draft importers**: the Revolut and DEGIRO profiles were written from memory and have never met a real file; every report that uses them says so (P-01 to P-04).
-- **Importers barely verified**: Trading 212 was checked against one real export (not committed), IBKR only against a synthetic statement written from its documented layout; no other broker has a sample (I-01, I-02, R-01 to R-06, S-01, [docs/sample-data.md](docs/sample-data.md)).
-- **Exchange rates**: the ECB reference rates are the source the maintainers state FURS recommends, but the FURS document was not read; the Bank of Slovenia source has no default URL, the ECB download was never run live, and the rate-date and rounding rules are undecided (X-02 to X-05).
+- **Importers barely verified**: Trading 212 was checked against one real export (not committed). IBKR, Revolut, Trade Republic, N26, eToro, DEGIRO, Lightyear, XTB and Saxo have only read synthetic files written from public descriptions; compare every figure with your broker (I-01, I-02, R-01 to R-06, P-01, P-03, P-05 to P-11, S-01).
+- **Not imported**: CFDs and other derivatives, crypto and bonds (Doh-IFI is not produced); Saxo dividends; N26 documents other than buys and sells; EU bank interest. XTB names no ISIN (P-07 to P-11).
+- **Exchange rates**: days without a published rate use the previous one, and the rounding rule is not confirmed (X-04, X-05).
 - **Corporate actions**: splits (forward and reverse) and hand-entered conversions are applied ([docs](docs/corporate-actions.md)); the tax-neutral treatment of conversions is unverified, mergers with cash, spin-offs and similar are not modelled, and broker adapters do not produce conversions themselves (L-04, I-05, C-01 to C-04).
 - **Incoming transfers from a broker that is not imported have no cost basis** unless the ledger is edited by hand (I-08).
 - **Out of scope for now**: options, futures, CFDs, crypto, other eDavki forms, signing/submission (D-09, I-04, I-10, D-11); interest (Doh-Obr) is generated but its type code and payer details are unverified (D-12).

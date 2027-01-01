@@ -32,6 +32,7 @@ public record ImportResult(List<LedgerEntry> entries, List<Diagnostic> diagnosti
         private final Set<Integer> accounted = new HashSet<>();
         private int mapped, skipped, failed;
         private String sha;
+        private java.util.function.IntUnaryOperator lineOf = java.util.function.IntUnaryOperator.identity();
 
         private Builder(StatementSource source, String adapterId) {
             this.source = source;
@@ -42,7 +43,16 @@ public record ImportResult(List<LedgerEntry> entries, List<Diagnostic> diagnosti
 
         public si.opendavki.ledger.SourceRef ref(int line) {
             if (sha == null) sha = source.sha256();
-            return new si.opendavki.ledger.SourceRef(adapterId, source.name(), sha, line);
+            return new si.opendavki.ledger.SourceRef(adapterId, source.name(), sha, lineOf.applyAsInt(line));
+        }
+
+        /**
+         * For formats where one line can hold several records (XML): rows are then accounted by their record number, and
+         * {@code lineOf} turns that number into the physical line written into source references.
+         */
+        public Builder recordLines(java.util.function.IntUnaryOperator lineOf) {
+            this.lineOf = lineOf;
+            return this;
         }
 
         /** The row became one or more ledger entries. */

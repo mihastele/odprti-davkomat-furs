@@ -182,7 +182,7 @@ function period(f) {
          @keydown.space.prevent="chooseFiles" @dragover.prevent @drop.prevent="drop">
       <strong>{{ t('import.drop') }}</strong>
       <span class="muted">{{ t('import.browse') }}</span>
-      <input id="files" ref="input" type="file" multiple accept=".csv,.pdf,.xlsx,text/csv" @change="pick" />
+      <input id="files" ref="input" type="file" multiple accept=".csv,.pdf,.xlsx,.xml,text/csv,text/xml" @change="pick" />
     </div>
     <ul v-if="files.length" class="file-list small">
       <li v-for="f in files" :key="f.name"><code>{{ f.name }}</code> <span class="muted">{{ Math.ceil((f.size ?? 0) / 1024) }} KB</span></li>

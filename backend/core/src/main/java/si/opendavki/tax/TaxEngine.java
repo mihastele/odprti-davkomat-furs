@@ -46,9 +46,11 @@ public final class TaxEngine {
 
         Map<String, String> conversions = conversionTargets(run, ledger, yearEnd);
         Map<String, List<LedgerEntry>> byInstrument = new LinkedHashMap<>();
+        Map<String, List<LedgerEntry>> afterYear = new HashMap<>(); // only the 30-day loss rule looks there
         for (LedgerEntry e : ledger.entries()) {
-            if (!e.date().isAfter(yearEnd) && e.instrument() != null) {
-                byInstrument.computeIfAbsent(finalKey(e.instrument().key(), conversions), k -> new ArrayList<>()).add(e);
+            if (e.instrument() != null) {
+                Map<String, List<LedgerEntry>> target = e.date().isAfter(yearEnd) ? afterYear : byInstrument;
+                target.computeIfAbsent(finalKey(e.instrument().key(), conversions), k -> new ArrayList<>()).add(e);
             }
         }
 
@@ -58,7 +60,8 @@ public final class TaxEngine {
             boolean soldInYear = entries.stream().anyMatch(e -> e instanceof Trade t && t.side() == Trade.Side.SELL
                     && !t.date().isBefore(yearStart));
             if (soldInYear) {
-                new InstrumentRun(run, entries, group.getKey(), yearStart).process().ifPresent(items::add);
+                new InstrumentRun(run, entries, afterYear.getOrDefault(group.getKey(), List.of()), group.getKey(), yearStart)
+                        .process().ifPresent(items::add);
             }
         }
         List<Dividend> dividends = dividends(run, ledger, yearStart, yearEnd);
@@ -170,6 +173,11 @@ public final class TaxEngine {
 
     // ---- per-instrument FIFO ----------------------------------------------------------------------------------
 
+    /** Gains on capital held this long are not taxed (sales from 2022 on). */
+    private static final int EXEMPT_AFTER_YEARS = 15;
+    /** "Vrsta dividende" codes of the FURS instructions for Doh-Div. */
+    private static final String DIVIDEND = "1", FUND_DISTRIBUTION = "4";
+
     private record Split(LocalDate date, BigDecimal newQty, BigDecimal oldQty) {}
 
     private static final class Lot {
@@ -205,12 +213,18 @@ public final class TaxEngine {
         private final Set<String> appliedSplits = new HashSet<>();
         private final List<LocalDate> conversionsInYear = new ArrayList<>();
         private final Set<String> pairedTransfers;
+        private final List<LedgerEntry> later;
+        private final List<LossRule.Purchase> purchases = new ArrayList<>();
+        private final List<LossRule.Sale> sales = new ArrayList<>();
+        private final List<LossRule.Ratio> ratios = new ArrayList<>();
+        private Map<String, LossRule.Outcome> losses = Map.of();
         private List<Lot> snapshot;
         private long seq;
 
-        InstrumentRun(Run run, List<LedgerEntry> entries, String finalKey, LocalDate yearStart) {
+        InstrumentRun(Run run, List<LedgerEntry> entries, List<LedgerEntry> later, String finalKey, LocalDate yearStart) {
             this.run = run;
             this.entries = entries;
+            this.later = later;
             this.yearStart = yearStart;
             this.instrument = finalInstrument(entries, finalKey);
             this.pairedTransfers = TransferPairing.paired(entries);
@@ -238,6 +252,7 @@ public final class TaxEngine {
                     apply(e);
                 }
                 if (snapshot == null) snapshot = copyPool();
+                applyLossRule();
                 KdvpItem item = buildSheet();
                 run.matches.addAll(matches);
                 entries.forEach(e -> run.adapters.add(e.source().adapter()));
@@ -278,12 +293,16 @@ public final class TaxEngine {
         private void buy(Trade t) {
             BigDecimal unitCost = unitEur(run, t);
             addLot(new Lot(t.date(), t.quantity(), unitCost, t.source(), t.id(), seq++));
+            purchases.add(new LossRule.Purchase(t.id(), t.date(), t.quantity()));
             if (inYear(t.date())) boughtInYear.add(new Bought(t, unitCost));
         }
 
         private void sell(Trade t) {
             BigDecimal unitProceeds = unitEur(run, t);
             BigDecimal need = t.quantity();
+            BigDecimal result = BigDecimal.ZERO;
+            Map<String, LocalDate> consumed = new LinkedHashMap<>();
+            List<LocalDate> exempt = new ArrayList<>();
             for (Lot lot : new ArrayList<>(pool)) {
                 if (need.signum() == 0) break;
                 if (lot.unitCost == null) {
@@ -296,6 +315,9 @@ public final class TaxEngine {
                     matches.add(new LotMatch(instrument.key(), instrument.symbol(), t.id(), t.source(), t.date(),
                             lot.entryId, lot.source, lot.date, take, lot.unitCost, unitProceeds, gain));
                 }
+                result = result.add(gain);
+                consumed.put(lot.entryId, lot.date);
+                if (!lot.date.isAfter(t.date().minusYears(EXEMPT_AFTER_YEARS))) exempt.add(lot.date);
                 lot.qty = lot.qty.subtract(take);
                 need = need.subtract(take);
                 if (lot.qty.signum() == 0) pool.remove(lot);
@@ -305,7 +327,31 @@ public final class TaxEngine {
                         + instrument.key() + " on " + t.date() + " is short by " + need.stripTrailingZeros().toPlainString()
                         + ": a purchase or transfer-in is missing", t.source());
             }
-            if (inYear(t.date())) soldInYear.add(new Sold(t, unitProceeds));
+            Map<String, BigDecimal> held = new HashMap<>();
+            for (Lot lot : pool) held.merge(lot.entryId, lot.qty, BigDecimal::add);
+            sales.add(new LossRule.Sale(t.id(), t.date(), t.quantity(), result.signum() < 0, consumed, held));
+            if (!inYear(t.date())) return;
+            soldInYear.add(new Sold(t, unitProceeds));
+            if (!exempt.isEmpty()) {
+                run.diagnostics.add(Diagnostic.warning("HOLDING_PERIOD_EXEMPT", "Sale of " + instrument.key() + " on " + t.date()
+                        + " includes shares acquired on " + exempt.get(0) + ", held " + EXEMPT_AFTER_YEARS + " years or more; the "
+                        + "gain on those is tax-free and they do not belong on the sheet", t.source()));
+            }
+        }
+
+        /** Art. 97(5): which part of each loss sale of the year may not reduce the tax base (F10 = no). */
+        private void applyLossRule() {
+            List<LossRule.Purchase> all = new ArrayList<>(purchases);
+            List<LossRule.Ratio> allRatios = new ArrayList<>(ratios);
+            for (LedgerEntry e : later) {
+                if (e instanceof Trade t && t.side() == Trade.Side.BUY) {
+                    all.add(new LossRule.Purchase(t.id(), t.date(), t.quantity()));
+                } else if (e instanceof CorporateAction c && c.type() != CorporateAction.Type.UNSUPPORTED
+                        && appliedSplits.add(actionKey(c))) {
+                    allRatios.add(new LossRule.Ratio(c.date(), c.newQuantity(), c.oldQuantity()));
+                }
+            }
+            losses = LossRule.apply(all, sales, allRatios);
         }
 
         private void corporateAction(CorporateAction c) {
@@ -315,9 +361,7 @@ public final class TaxEngine {
             }
             boolean conversion = c.type() == CorporateAction.Type.CONVERSION;
             // The same action is reported by every broker holding the instrument; apply it once.
-            String key = (conversion ? "CONVERSION|" + c.instrument().key() + "|" + c.target().key() + "|" : "SPLIT|") + c.date() + "|"
-                    + c.newQuantity().stripTrailingZeros() + "|" + c.oldQuantity().stripTrailingZeros();
-            if (!appliedSplits.add(key)) {
+            if (!appliedSplits.add(actionKey(c))) {
                 run.diagnostics.add(Diagnostic.info(conversion ? "CONVERSION_DUPLICATE" : "SPLIT_DUPLICATE", (conversion ? "Conversion" : "Split")
                         + " of " + c.instrument().key() + " on " + c.date() + " already applied from another entry", c.source()));
                 return;
@@ -327,6 +371,7 @@ public final class TaxEngine {
                 if (lot.unitCost != null) lot.unitCost = lot.unitCost.multiply(c.oldQuantity()).divide(c.newQuantity(), SCALE, RoundingMode.HALF_UP);
                 if (conversion) lot.type = "E";
             }
+            ratios.add(new LossRule.Ratio(c.date(), c.newQuantity(), c.oldQuantity()));
             if (inYear(c.date())) splitsInYear.add(new Split(c.date(), c.newQuantity(), c.oldQuantity()));
             if (conversion) {
                 if (inYear(c.date())) conversionsInYear.add(c.date());
@@ -334,6 +379,12 @@ public final class TaxEngine {
                         + c.target().key() + " on " + c.date() + "; lots keep their acquisition dates and total cost (an exchange without "
                         + "cash), which is an unverified assumption", c.source()));
             }
+        }
+
+        private static String actionKey(CorporateAction c) {
+            boolean conversion = c.type() == CorporateAction.Type.CONVERSION;
+            return (conversion ? "CONVERSION|" + c.instrument().key() + "|" + c.target().key() + "|" : "SPLIT|") + c.date() + "|"
+                    + c.newQuantity().stripTrailingZeros() + "|" + c.oldQuantity().stripTrailingZeros();
         }
 
         private void transfer(SecurityTransfer s) {
@@ -407,10 +458,7 @@ public final class TaxEngine {
                 events.add(purchaseEvent(a.acquired(), a.arrivedOn(), a.qty(), a.unitCost(), "B", a.source() + " (transferred in)"));
             }
             for (Bought b : boughtInYear) events.add(purchaseEvent(b.trade().date(), b.trade().date(), b.trade().quantity(), b.unitCost(), "B", b.trade().source().toString()));
-            for (Sold s : soldInYear) {
-                Restated r = restate(s.trade().date(), s.trade().quantity(), s.unitProceeds());
-                events.add(new SecurityEvent(SecurityEvent.Kind.SALE, s.trade().date(), r.qty, r.unit, null, s.trade().source().toString()));
-            }
+            for (Sold s : soldInYear) addSale(events, s);
             verifyBalance(events);
 
             boolean fund = instrument.assetClass() == Instrument.AssetClass.ETF || instrument.assetClass() == Instrument.AssetClass.FUND;
@@ -422,6 +470,42 @@ public final class TaxEngine {
                 name = name.substring(0, 100);
             }
             return KdvpItem.ofSecurity(SheetType.PLVP, new Security(instrument.isin(), code, name, fund, events));
+        }
+
+        /** One sale row, or two when only part of a loss may reduce the tax base; F10 is written on losses only. */
+        private void addSale(List<SecurityEvent> events, Sold s) {
+            Trade t = s.trade();
+            LossRule.Outcome outcome = losses.get(t.id());
+            boolean loss = sales.stream().anyMatch(x -> x.id().equals(t.id()) && x.loss());
+            if (!loss) {
+                addSaleRow(events, s, t.quantity(), null);
+                return;
+            }
+            BigDecimal blocked = outcome.disallowed();
+            if (blocked.signum() > 0) {
+                addSaleRow(events, s, blocked, false);
+                run.diagnostics.add(Diagnostic.warning("LOSS_NOT_DEDUCTIBLE", "The loss on "
+                        + blocked.stripTrailingZeros().toPlainString() + " " + instrument.key() + " sold on " + t.date()
+                        + " does not reduce the tax base: the same security was bought within " + LossRule.WINDOW_DAYS
+                        + " days (art. 97(5) ZDoh-2)", t.source()));
+            }
+            if (blocked.compareTo(t.quantity()) < 0) addSaleRow(events, s, t.quantity().subtract(blocked), true);
+            if (outcome.unsettled()) {
+                run.diagnostics.add(Diagnostic.warning("LOSS_RULE_CHECK", "Sale of " + instrument.key() + " on " + t.date()
+                        + " takes older shares and part of a recent purchase; FURS examples treat this differently, so the rest "
+                        + "of that purchase was counted as replacing the sold shares. Check field F10", t.source()));
+            }
+            if (t.date().plusDays(LossRule.WINDOW_DAYS).getYear() > run.year) {
+                run.diagnostics.add(Diagnostic.warning("LOSS_WINDOW_OPEN", "The loss on " + instrument.key() + " sold on "
+                        + t.date() + " also depends on purchases up to " + t.date().plusDays(LossRule.WINDOW_DAYS)
+                        + "; make sure the imported statements reach that date", t.source()));
+            }
+        }
+
+        private void addSaleRow(List<SecurityEvent> events, Sold s, BigDecimal quantity, Boolean deductible) {
+            Restated r = restate(s.trade().date(), quantity, s.unitProceeds());
+            events.add(new SecurityEvent(SecurityEvent.Kind.SALE, s.trade().date(), r.qty, r.unit, null, null, null, deductible,
+                    s.trade().source().toString()));
         }
 
         private record Restated(BigDecimal qty, BigDecimal unit) {}
@@ -472,9 +556,17 @@ public final class TaxEngine {
                 BigDecimal tax = d.withholdingTax().signum() == 0 ? BigDecimal.ZERO
                         : eur(run, d.withholdingTax(), d.currency(), d.date(), d, "withholding tax");
                 String name = d.instrument().name() != null ? d.instrument().name() : d.instrument().symbol();
-                out.add(new Dividend(d.date(), null, name, null, d.sourceCountry(), "1", gross, tax, d.sourceCountry(), null, d.source().toString()));
+                boolean fund = d.instrument().assetClass() == Instrument.AssetClass.ETF
+                        || d.instrument().assetClass() == Instrument.AssetClass.FUND;
+                out.add(new Dividend(d.date(), null, name, null, d.sourceCountry(), fund ? FUND_DISTRIBUTION : DIVIDEND, gross, tax,
+                        d.sourceCountry(), null, d.source().toString()));
                 run.adapters.add(d.source().adapter());
                 if (noted.add(d.instrument().key())) {
+                    if (fund) {
+                        run.diagnostics.add(Diagnostic.warning("FUND_DISTRIBUTION", d.instrument().key() + " is treated as an "
+                                + "investment fund (dividend type 4). If it distributes interest (a bond or money-market fund), "
+                                + "declare it on Doh-Obr with interest type 7 instead", d.source()));
+                    }
                     run.diagnostics.add(Diagnostic.warning("PAYER_DETAILS_MISSING", "Payer address and tax number of "
                             + d.instrument().key() + " are not in broker statements; complete them in eDavki", d.source()));
                 }
@@ -515,7 +607,8 @@ public final class TaxEngine {
         }
         if (!out.isEmpty() && options.interestTypeCode() == null) {
             run.diagnostics.add(Diagnostic.warning("INTEREST_TYPE_CODE_UNSET", "The Doh-Obr interest type code is not set (OPENDAVKI_INTEREST_TYPE_CODE): the schema "
-                    + "does not list the codes, so the field is left empty; look up the code in the FURS instructions", null));
+                    + "does not list the codes, so the field is left empty. The FURS instructions name 4 (similar financial claims) "
+                    + "and 7 (investment fund income paid as interest); confirm which applies", null));
         }
         return out;
     }

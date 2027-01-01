@@ -19,10 +19,10 @@ into eDavki. No importer has been run on a real broker statement. The tax engine
 |---|---|---|
 | D-01 | Generated Doh-KDVP/Doh-Div files have never been imported into eDavki or compared with a hand-prepared declaration. Schema-valid ≠ accepted ≠ correct. | ODV-007 (golden files) |
 | D-04 | Only the original filing is produced (`DocumentWorkflowID` = `O`). Corrections, self-reports and late submissions are only partly modelled (Doh-Div `selfReport`, `SubseqSubmission` pass-through). | ODV-007 |
-| D-06 | Country handling is raw: KDVP wants 3-digit FURS country codes, Doh-Div free-text ISO alpha-2. No code tables or lookup. | ODV-004 |
+| D-06 | Country handling is raw: KDVP wants 3-digit FURS country codes, Doh-Div free-text ISO alpha-2. No code tables or lookup. Whether FURS expects `EL` rather than `GR` for Greece is unconfirmed; `GR` is written. | ODV-004 |
 | D-07 | Same-day ordering: purchases are placed before sales because the model has only dates, not times. True FIFO order within a day may differ. | ODV-004 |
 | D-09 | Not generated: other eDavki forms (derivatives/CFD Doh-IFI/D_IFI, crypto, rent, ...). Only Doh-KDVP, Doh-Div and Doh-Obr are produced. | ODV-0xx |
-| D-12 | Doh-Obr: the interest type code (`OPENDAVKI_INTEREST_TYPE_CODE`) has no default because the correct code for broker cash interest is unverified (BLOCKERS B2); payer country/address/tax number are not on broker statements and are left out (WARNING INTEREST_PAYER_DETAILS_MISSING). The rule that bank/broker interest is reported here at all is unverified. | ODV-0xx |
+| D-12 | Doh-Obr: `OPENDAVKI_INTEREST_TYPE_CODE` has no default. The FURS instructions list 4 (similar financial claims) but do not name broker cash interest (BLOCKERS B2); payer country/address/tax number are not on broker statements and are left out (WARNING INTEREST_PAYER_DETAILS_MISSING). Interest on EU bank deposits belongs on another form (Doh-DHO), which is not produced. | ODV-0xx |
 | D-10 | Non-resident filers, partial-year periods and exemption claims (`Remission`) are modelled but untested against real cases. | ODV-007 |
 | D-11 | No signing or submission to eDavki; the output is an import file only. Intentional. | — |
 
@@ -42,8 +42,8 @@ into eDavki. No importer has been run on a real broker statement. The tax engine
 
 | ID | Gap | Planned |
 |---|---|---|
-| I-01 | Only Activity Statement **CSV**. Flex Query, PDF, HTML, XML unsupported. | ODV-003b |
-| I-02 | **Never run on a real statement.** Section/column names come from IBKR's documented layout; the fixture is synthetic. Real files may differ (extra discriminators, multi-account layouts, renamed columns). Anonymized real samples are needed as regression fixtures. | first available sample |
+| I-01 | IBKR PDF and HTML statements are unsupported; the Flex Query must use XML and the default date format. Cancelled trades in Flex files must be removed by hand. | ODV-003b |
+| I-02 | **Neither IBKR adapter has run on a real statement.** Section, column and attribute names come from documented layouts and third-party descriptions; fixtures are synthetic. Anonymized real samples are needed. | with a real file |
 | I-03 | Execution rows (`DataDiscriminator` = `Trade`) are skipped when `Order` rows exist; if a real statement differs, trades could be missed or doubled. | with I-02 |
 | I-04 | Options, futures, bonds, CFDs, warrants, structured products are skipped with a WARNING (separate tax treatment, not implemented). Forex conversions are ignored. | ODV-0xx |
 | I-05 | IBKR corporate-action rows other than forward splits (reverse splits, mergers, spin-offs, ISIN changes) become UNSUPPORTED entries; IBKR's paired removal/addition rows are not translated into SPLIT or CONVERSION. Enter them by hand (docs/corporate-actions.md). | ODV-0xx |
@@ -51,7 +51,7 @@ into eDavki. No importer has been run on a real broker statement. The tax engine
 | I-07 | Dividend source country falls back to the ISIN prefix, which is the country of issue, not necessarily the paying country. | with I-02 |
 | I-08 | Incoming IBKR transfers carry no cost basis or acquisition date. Transfers between two imported accounts are paired automatically (T-04); for a sender that is not imported, the basis can only be added by editing the ledger JSON. No override mechanism exists. | ODV-005 |
 | I-09 | Several accounts in one statement: all entries use the first account number (WARNING `MULTIPLE_ACCOUNTS`). | with I-02 |
-| I-10 | Securities lending income, debit interest and grant activity are skipped with a WARNING/INFO (other forms or not income). IBKR withholding lines on interest are not matched to the interest row. | ODV-0xx |
+| I-10 | Securities lending income, debit interest and grant activity are skipped with a WARNING/INFO (other forms or not income). The wording IBKR uses for withholding on credit interest and the list of ignorable sections are not checked against a real statement. | ODV-0xx |
 | I-11 | Time of day is dropped; the trade date, not the settlement date, is used. | ODV-004 (D-07) |
 | I-12 | US-entity statements identify securities by CUSIP, not ISIN: those instruments stay without ISIN (`MISSING_ISIN`) until the user maps the symbol to an ISIN in the instrument master. No CUSIP/ISIN database. | ODV-0xx |
 | I-13 | Trades flagged cancelled (`Ca`) are mapped with a WARNING; matching cancel/rebook pairs are not netted automatically. | with I-02 |
@@ -62,25 +62,22 @@ into eDavki. No importer has been run on a real broker statement. The tax engine
 
 | ID | Gap | Planned |
 |---|---|---|
-| X-02 | `BSI` has no default URL (the maintainers state FURS points to the ECB rates as published by Banka Slovenije, so a working BSI download would be the most natural source): no official Bank of Slovenia download endpoint/format was confirmed. It only reads a URL you configure (ECB `Cube` XML or CSV). | ODV-004 |
-| X-03 | The ECB download (`eurofxref-hist.xml`) was never exercised live (network blocked in the build environment); only a local sample in the same layout is tested. | ODV-007 |
-| X-04 | Which rate date applies (transaction day, previous day, monthly) and how/when to round is undecided and unverified; only the choice of source (ECB reference rates) is confirmed by the maintainers. Current behaviour (now used by the tax engine): rate of the transaction day, else the latest earlier one within the lookback limit; 12-decimal conversion, unit values rounded to 8 decimals only when written. | maintainer decision |
+| X-04 | The FURS instructions settle the source (Banka Slovenije) and the date (acquisition, disposal, receipt). Not confirmed: using the previous published rate on days without one, and rounding (conversion keeps 12 decimals, unit values are rounded to 8 only when written). | maintainer decision |
 | X-05 | The "third source" is a user-supplied CSV (`FILE`), chosen as an assumption (ECB and BSI were the two sources discussed); replace if a different third source was intended. | decision needed |
 
 ## Tax engine (ODV-004)
 
 | ID | Gap | Planned |
 |---|---|---|
-| T-01 | Fees are added to purchase cost and deducted from sale value by default (`OPENDAVKI_INCLUDE_FEES`). Not verified against ZDoh-2 / FURS instructions. | ODV-007 |
 | T-02 | Verified only on synthetic cases computed by hand; never compared with a real broker statement, a real filed declaration, or eDavki's own gain calculation. | ODV-007 |
 | T-03 | Sheet representation is an assumption: lots open on 1 January appear as purchase rows with their *remaining* quantity and original date/cost, prior-year sales are omitted, and in-year splits restate all rows into post-split units. Not confirmed to be what FURS expects. | ODV-007 |
 | T-04 | Transfer pairing is a heuristic (same quantity, different account, within 10 days). Unpaired outgoing transfers are assumed to leave the portfolio without a taxable event. | ODV-005 |
-| T-06 | Doh-Div rows lack payer address and tax number (not in broker statements); payer country is the source-country proxy; dividend type is always "1". | ODV-005 |
-| T-07 | Only `PLVP` sheets are produced for sold instruments. No short/contract/share/capital-reduction sheets, no F10, no per-item foreign tax, no loss transfer; `HasForeignTax` is always false. | ODV-0xx |
+| T-06 | Doh-Div rows lack payer address and tax number (not in broker statements); payer country is the source-country proxy; the type is 1, or 4 for instruments classed as ETF or fund (the class is a guess, T-08), and interest distributions of funds are not told apart. | ODV-005 |
+| T-07 | Only `PLVP` sheets are produced for sold instruments. No short/contract/share/capital-reduction sheets, no per-item foreign tax, no loss transfer; `HasForeignTax` is always false. | ODV-0xx |
 | T-08 | `IsFond` is true for ETFs and funds, false for other instruments. Adapters guess the asset class (IBKR: ETF from the instrument type; Trading 212: name suffix); the instrument master overrides it per ISIN. Assumption. | ODV-007 |
 | T-09 | Unit values are written with 8 decimals (schema maximum), so quantity × unit value can differ from the exact total by fractions of a cent (e.g. splits or fee shares that do not divide evenly). | ODV-007 |
 | T-10 | The first error of an instrument stops processing it, so several independent problems in one instrument need several runs. Prior-year sales of an instrument only matter if it also sells in the report year. | ODV-005 |
-| T-11 | The engine has no wash-sale, 'holding period' or loss-restriction rules and no per-year loss carry-over; eDavki/FURS rules for those are not modelled. | ODV-0xx |
+| T-11 | 30-day rule: rights and obligations to buy and acquisitions by family members or own companies are not seen, transfers in are not counted as purchases, and one case where the FURS examples disagree is only flagged. Shares held 15 years are flagged (`HOLDING_PERIOD_EXEMPT`) but stay on the sheet. No loss carry-over. | ODV-0xx |
 
 ## Audit report (ODV-005)
 
@@ -98,12 +95,12 @@ into eDavki. No importer has been run on a real broker statement. The tax engine
 
 | ID | Gap | Planned |
 |---|---|---|
-| R-01 | Checked against one real export (one EUR account, Jan to Apr 2026). Older or newer export versions, other account currencies, other fee columns (stamp duty, French transaction tax, ...) and other actions (limit/stop orders, stock splits, lending, cashback) are untested; unknown ones are reported, not guessed. | with more samples |
+| R-01 | Checked against one real export (one EUR account, Jan to Apr 2026), before the dividend, split, fee-column and old-header handling was written: those follow third-party descriptions and synthetic tests only. The net-of-tax reading of `Price / share` on dividends has not been checked against a tax certificate. Other account currencies are untested. | with more real exports |
 | R-02 | Trading 212 dates default to the UTC date. `OPENDAVKI_TIMEZONE` converts them (for example `Europe/Ljubljana`), but which zone FURS regards as decisive for a trade near midnight is not confirmed, so the default is unchanged. Maintainer decision, see docs/BLOCKERS.md. | maintainer decision |
-| R-03 | Trading 212's own exchange rates and `Total`/`Result` are used only for a plausibility warning; the tax figures use the configured rate source (ECB). They differ slightly by design. | decision with X-04 |
-| R-04 | Withholding tax is taken as exported, which appears rounded up to cents per payment; the foreign tax may be overstated by up to a cent per dividend. Gross is shares x per-share, not the exported rounded `Total`. | ODV-007 |
+| R-03 | Trading 212's own exchange rates and `Total`/`Result` are used only for a plausibility warning; the tax figures use the configured rate source (Banka Slovenije by default). They differ slightly by design. | decision with X-04 |
+| R-04 | Gross dividend = shares x price paid + withholding tax, both as exported (rounded), so gross and foreign tax can be off by about a cent per payment. | ODV-007 |
 | R-05 | ETF detection for Trading 212 is a name heuristic (`(Acc)`/`(Dist)`); funds without that suffix (for example physical gold ETCs) are treated as shares until corrected in the instrument master (T-08). | ODV-0xx |
-| R-06 | Stock-split rows in the Trading 212 export carry no ratio, so they become UNSUPPORTED entries and exclude a sold instrument; enter the split or conversion by hand. Lending interest, cashback, return of capital and bonus dividends are skipped with a warning. Sub-unit currencies other than GBX (for example ILA, ZAC) are not converted. | ODV-0xx |
+| R-06 | Stock distributions, spin-offs, transfers, takeovers paid in shares (sale at 0), return of capital, bonus, demerger and other special dividend types and lending interest are not imported: they block the instrument, fail the row or warn. Sub-unit currencies other than GBX (for example ILA, ZAC) are not converted. | ODV-0xx |
 
 ## Corporate actions and instrument master (ODV-006)
 
@@ -119,11 +116,17 @@ into eDavki. No importer has been run on a real broker statement. The tax engine
 
 | ID | Gap | Planned |
 |---|---|---|
-| P-01 | The Revolut and DEGIRO profiles are DRAFTs written from recalled layouts; neither has met a real file. Their semantics (sign of quantities, whether totals include fees, the date a statement shows) are unchecked. | with a real file or `describe` output |
-| P-02 | The profile engine handles one-row-per-event CSV only: no joined files (DEGIRO's Account statement with dividends), no multi-row events, no spreadsheets, no PDFs, no values parsed out of free text. | Java adapters per broker |
-| P-03 | Revolut dividends are skipped because the statement is believed to show them net of withholding; the gross amount and foreign tax must be entered by hand from Revolut's tax report. | with a real statement |
+| P-01 | DEGIRO has only met synthetic rows: fee columns, corporate-action pairs (recognised by a missing order number) and description texts are as third parties describe them; German and other headers are not recognised. | with real files |
+| P-02 | The profile engine handles one-row-per-event CSV only: no joined files, no multi-row events, no spreadsheets, no PDFs, no values parsed out of free text. | Java adapters per broker |
+| P-04 | Brokers without an importer: among others Freedom24, Scalable, Freetrade, flatex and Bitpanda. | docs/BLOCKERS.md |
+| P-03 | Revolut has only met synthetic files built from public descriptions: gross dividends need the profit-and-loss statement and are refused without it; a fee is derived from total minus quantity x price; return of capital, bond coupons and cash rewards are warned about and not imported; mergers, position closures and reward shares are UNSUPPORTED; CFDs are refused; P&L statements converted to a base currency do not reconcile. | with a real file |
+| P-06 | Trade Republic has only met synthetic rows: tax on a dividend is turned back from euros with the export's own rate (approximate to the cent); what that tax contains for a Slovenian resident is unknown; interest, bonds, derivatives, crypto, free shares and corporate actions other than migrations are not imported. | with a real file |
+| P-07 | N26 (Upvest) PDFs: only buy and sell settlements in the layout of two public sale samples; no buy, dividend or corporate-action sample exists here; whether a security is a fund is not stated. | with real files |
+| P-08 | eToro has only met a synthetic workbook: still-open positions are priced from eToro's US-dollar amount; partial closes, splits and the translated workbook are refused or not read; CFD, short, leveraged and crypto positions are left out (Doh-IFI is not supported). | with a real file |
+| P-09 | Lightyear has only met synthetic rows; whether its interest and fund distributions belong on Doh-Obr / Doh-Div as mapped is unverified. | with a real file |
+| P-10 | XTB has only met a synthetic workbook: no ISINs (instrument master needed), `.UK` symbols refused, dividends in XTB's account-currency conversion, overlapping exports may double a partly sold position. | with a real file |
+| P-11 | Saxo: trades only, no fees, dividends refused, only the `Trade Date`/`Event` variant of the export. | with a real file |
 | P-05 | `describe` can read PDF statements (masked text layout) but there are no PDF adapters; writing one needs a sample layout. PDFBox prints font-cache warnings on first use. | with a PDF layout |
-| P-04 | No importer exists for Trade Republic, eToro, XTB, Lightyear or N26 (N26 Invest appears to offer PDF documents only). Nothing could be written without a layout or sample. | docs/BLOCKERS.md |
 
 ## Web interface (ODV-009)
 

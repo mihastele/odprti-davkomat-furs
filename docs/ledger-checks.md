@@ -11,7 +11,7 @@ finding is a diagnostic with the statement line it concerns.
 | `UNSUPPORTED_CORPORATE_ACTION` | WARNING | Anything but a forward split; positions and cost basis may be wrong. |
 | `TRANSFER_UNPAIRED` | WARNING | A transfer has no counterpart of the same quantity at another account within 10 days (`TransferPairing`). Import the other broker's statement or supply acquisition date and cost basis. |
 | `SUSPICIOUS_PRICE` | WARNING | A trade price is more than 4× above or below the median split-adjusted price of the same instrument and currency (needs at least 3 trades; zero prices are skipped). Usually a split missing from the ledger or a price/quantity unit error. Thresholds are heuristic (BACKLOG L-12). |
-| `STATEMENT_GAP` | WARNING | `import` only: two statements of one adapter leave more than 31 days between them (a forgotten export). |
+| `STATEMENT_GAP` | WARNING | `import` only: two statements of one adapter leave more than 31 days between them (a forgotten export). Not for N26, which issues one document per order. |
 | `DIVIDEND_WITHOUT_POSITION` | WARNING | A dividend on an instrument with no shares held at that broker account on that day (sold before the pay date, or a purchase is missing). |
 | `POSSIBLE_DUPLICATE` | WARNING | The same trade (broker, instrument, day, side, quantity, price) appears in two statement files under different ids; if it is one fill exported twice, ignore one with the overrides file. |
 | `QUANTITY_PRECISION` | WARNING | A quantity has more than 8 decimals, the most the declaration can carry. |
