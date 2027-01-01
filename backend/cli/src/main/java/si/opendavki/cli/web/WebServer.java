@@ -358,6 +358,7 @@ public final class WebServer implements AutoCloseable {
         // amounts travel as text so the page shows exactly what the server computed (JSON numbers would lose "58.00" -> 58)
         out.put("gains", o.gains().stream().map(g -> Map.of("instrument", g.instrument(), "symbol", g.symbol() == null ? "" : g.symbol(),
                 "gainEur", g.gainEur().toPlainString())).toList());
+        out.put("statistics", o.statistics().toJson());
         out.put("kdvpXml", o.kdvpXml());
         out.put("divXml", o.divXml());
         out.put("obrXml", o.obrXml());

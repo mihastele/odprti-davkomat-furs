@@ -20,7 +20,7 @@ public final class Services {
     public static ReportOutcome runReport(Ledger ledger, int year, String taxNumber, Map<String, String> env, Path schemaDir, boolean allowIncomplete) throws IOException {
         ReportRunner.Output o = ReportRunner.run(ledger, year, taxNumber, env, schemaDir, allowIncomplete);
         return new ReportOutcome(o.result(), o.xmlWithheld(), o.kdvpXml(), o.divXml(), o.obrXml(), o.kdvpValidation(), o.divValidation(), o.obrValidation(),
-                o.auditMarkdown(), o.auditJson(), o.gains());
+                o.auditMarkdown(), o.auditJson(), o.gains(), o.statistics());
     }
 
     public static String describe(StatementSource src, List<String> keep) throws IOException {
@@ -31,5 +31,6 @@ public final class Services {
 
     public record ReportOutcome(si.opendavki.tax.TaxResult result, boolean xmlWithheld, String kdvpXml, String divXml, String obrXml,
                                 ReportRunner.Validation kdvpValidation, ReportRunner.Validation divValidation, ReportRunner.Validation obrValidation,
-                                String auditMarkdown, String auditJson, List<ReportRunner.Gain> gains) {}
+                                String auditMarkdown, String auditJson, List<ReportRunner.Gain> gains,
+                                Statistics statistics) {}
 }

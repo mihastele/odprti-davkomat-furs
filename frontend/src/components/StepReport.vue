@@ -2,7 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { ApiError, call, download } from '../api.js'
 import { t } from '../i18n.js'
+import CopyButton from './CopyButton.vue'
 import DiagnosticsTable from './DiagnosticsTable.vue'
+import ReportStats from './ReportStats.vue'
 
 const props = defineProps({ ledger: { type: Object, required: true }, initialReport: { type: Object, default: null } })
 
@@ -58,6 +60,11 @@ async function run() {
   }
 }
 
+function createWithoutLeftOut() {
+  allowIncomplete.value = true
+  return run()
+}
+
 function badge(v) {
   if (!v) return null
   if (!v.schemaAvailable) return { cls: 'WARNING', text: 'schema not found' }
@@ -99,15 +106,20 @@ function badge(v) {
       <div v-else class="banner error" role="alert">
         {{ t('report.incomplete') }}
         <span v-if="result.xmlWithheld"> {{ t('report.xmlWithheld') }}</span>
+        <div v-if="result.xmlWithheld" class="actions">
+          <button class="secondary" type="button" :disabled="busy" @click="createWithoutLeftOut">{{ t('report.withoutLeftOut') }}</button>
+        </div>
       </div>
       <div v-if="result.draftData" class="banner warn" role="alert">
         {{ t('report.draft') }}
       </div>
 
+      <ReportStats v-if="result.statistics" :statistics="result.statistics" :gains="result.gains ?? []" />
+
       <h3>{{ t('report.gains') }}</h3>
       <p class="muted small">{{ t('report.gainsNote') }}</p>
       <p v-if="!(result.gains ?? []).length" class="muted">{{ t('report.noSales') }}</p>
-      <div v-else class="scroll">
+      <div v-else class="scroll boxed">
         <table>
           <thead><tr><th>{{ t('report.instrument') }}</th><th>{{ t('report.symbol') }}</th><th class="num">{{ t('report.gain') }}</th></tr></thead>
           <tbody>
@@ -136,6 +148,7 @@ function badge(v) {
         <button v-if="result.kdvpXml" class="primary" type="button" @click="download(`kdvp-${year}.xml`, result.kdvpXml, 'application/xml')">{{ t('report.downloadKdvp') }}</button>
         <button v-if="result.divXml" class="primary" type="button" @click="download(`div-${year}.xml`, result.divXml, 'application/xml')">{{ t('report.downloadDiv') }}</button>
         <button v-if="result.obrXml" class="primary" type="button" @click="download(`obr-${year}.xml`, result.obrXml, 'application/xml')">{{ t('report.downloadObr') }}</button>
+        <CopyButton :text="result.auditMarkdown" :label="t('copy.audit')" />
         <button class="secondary" type="button" @click="download(`audit-${year}.md`, result.auditMarkdown, 'text/markdown')">{{ t('report.downloadAudit') }}</button>
         <button class="secondary" type="button" @click="download(`audit-${year}.json`, result.auditJson, 'application/json')">{{ t('report.downloadAuditJson') }}</button>
       </div>

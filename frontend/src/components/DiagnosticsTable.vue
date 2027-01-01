@@ -1,5 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { t } from '../i18n.js'
+import CopyButton from './CopyButton.vue'
 
 const props = defineProps({ diagnostics: { type: Array, default: () => [] } })
 
@@ -16,6 +18,9 @@ function toggle(level) {
   shown.value = next
 }
 
+// Every message, whatever the filter shows, one per line: this is what gets pasted into a bug report.
+const asText = computed(() => props.diagnostics.map((d) => `${d.severity} ${d.code} ${where(d)} ${d.message}`).join('\n'))
+
 function where(d) {
   return d.source ? `${d.source.file}:${d.source.line}` : '-'
 }
@@ -30,7 +35,7 @@ function where(d) {
     </div>
     <p v-if="diagnostics.length === 0" class="muted">No findings.</p>
     <p v-else-if="rows.length === 0" class="muted">Nothing to show with this filter.</p>
-    <div v-else class="scroll">
+    <div v-else class="scroll boxed">
       <table>
         <thead><tr><th>Severity</th><th>Code</th><th>Where</th><th>Message</th></tr></thead>
         <tbody>
@@ -42,6 +47,9 @@ function where(d) {
           </tr>
         </tbody>
       </table>
+    </div>
+    <div v-if="diagnostics.length" class="actions">
+      <CopyButton :text="asText" :label="t('copy.messages')" />
     </div>
   </div>
 </template>

@@ -112,8 +112,16 @@ class Trading212FixesTest {
         assertEquals(List.of("UNKNOWN_ACTION"), codes(r));
     }
 
-    @Test void stockDistributionBlocksTheInstrument() {
+    @Test void stockDistributionIsAcquiredAtZeroCostWithAWarning() {
         ImportResult r = read(HEAD + "Stock distribution,2025-03-03 10:00:00+00:00,US0378331005,AAPL,Apple,,EOF1,1,0E-10,USD,,0.00,EUR,,\n");
+        Trade t = (Trade) r.entries().get(0);
+        assertEquals(Trade.Side.BUY, t.side());
+        assertEquals(0, t.price().signum());
+        assertEquals(List.of("STOCK_DISTRIBUTION_ZERO_COST"), codes(r));
+    }
+
+    @Test void aSpinOffStillBlocksTheInstrument() {
+        ImportResult r = read(HEAD + "Spin off,2025-03-03 10:00:00+00:00,US0378331005,AAPL,Apple,,EOF1,1,0E-10,USD,,0.00,EUR,,\n");
         assertEquals(CorporateAction.Type.UNSUPPORTED, ((CorporateAction) r.entries().get(0)).type());
     }
 

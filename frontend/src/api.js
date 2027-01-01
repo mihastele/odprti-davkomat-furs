@@ -116,6 +116,21 @@ export function base64ToText(base64) {
   return new TextDecoder().decode(bytes)
 }
 
+/** Puts text on the clipboard; resolves to false if no way of doing it worked. */
+export async function copyText(text) {
+  // JavaFX WebView has no clipboard API, so its shell copies from Java.
+  try {
+    if (window.opendavkiDesktop?.copyText) {
+      window.opendavkiDesktop.copyText(text)
+      return true
+    }
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function download(filename, text, type = 'text/plain') {
   // JavaFX WebView has no download manager; its shell injects this bridge before the page loads.
   try {

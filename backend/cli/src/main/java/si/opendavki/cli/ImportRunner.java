@@ -12,6 +12,7 @@ import si.opendavki.broker.ImportResult;
 import si.opendavki.broker.StatementSource;
 import si.opendavki.ledger.Diagnostic;
 import si.opendavki.ledger.InstrumentMaster;
+import si.opendavki.ledger.KnownSplits;
 import si.opendavki.ledger.Ledger;
 import si.opendavki.ledger.LedgerChecker;
 import si.opendavki.ledger.LedgerEntry;
@@ -67,9 +68,11 @@ public final class ImportRunner {
         diags.addAll(mixedFormats(chosen));
         Ledger.MergeResult merged = Ledger.merge(all);
         diags.addAll(merged.diagnostics());
+        KnownSplits.Result withSplits = KnownSplits.apply(merged.ledger());
+        diags.addAll(withSplits.diagnostics());
         Ledger ledger;
         try {
-            ledger = applyCorrections(merged.ledger(), env, diags);
+            ledger = applyCorrections(withSplits.ledger(), env, diags);
         } catch (IllegalArgumentException e) {
             throw new InputException("Correction file error: " + e.getMessage());
         }

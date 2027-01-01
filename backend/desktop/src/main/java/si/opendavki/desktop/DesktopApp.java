@@ -16,6 +16,8 @@ import javafx.scene.Scene;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuBar;
 import javafx.scene.control.MenuItem;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
@@ -208,6 +210,12 @@ public final class DesktopApp extends Application {
         }
 
         /** Shows a save dialog and writes the text. Returns the path, or the string {@code cancelled}. */
+        public void copyText(String text) {
+            ClipboardContent content = new ClipboardContent();
+            content.putString(text == null ? "" : text);
+            Clipboard.getSystemClipboard().setContent(content);
+        }
+
         public String saveFile(String name, String text, String type) throws IOException {
             if (Boolean.getBoolean("opendavki.desktop.smoke")) {
                 // The packaging smoke test cannot click a native save dialog; exercise the same writer without one.

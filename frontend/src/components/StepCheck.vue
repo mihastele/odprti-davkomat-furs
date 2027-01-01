@@ -41,7 +41,7 @@ async function saveLedger() {
     <h3>{{ t('check.entries', { count: ledger.entries.length }) }}</h3>
     <label for="q">{{ t('check.filter') }}</label>
     <input id="q" v-model="filter" type="text" :placeholder="t('check.filterPlaceholder')" />
-    <div class="scroll">
+    <div class="scroll boxed">
       <table>
         <thead><tr><th>{{ t('check.date') }}</th><th>{{ t('check.broker') }}</th><th>{{ t('check.instrument') }}</th><th>{{ t('check.what') }}</th><th>{{ t('check.source') }}</th></tr></thead>
         <tbody>

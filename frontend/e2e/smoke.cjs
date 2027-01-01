@@ -86,6 +86,11 @@ function startServer() {
     assert.match(gains, /US0378331005\s*AAPL\s*60\.00/)   // 12 x (55 - 50); fees are off by default
     assert.match(gains, /IE00BK5BQT80\s*VWCE\s*60\.00/)
     assert.match(text, /# Audit report 2024/)
+    assert.match(await page.textContent('.stats'), /Net result of sales\s*120\.00 EUR/)   // 60 + 60
+    assert.strictEqual(await page.locator('.stats .bar-row.diverging').count(), 2)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.getByRole('button', { name: 'Copy audit report' }).click()
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /# Audit report 2024/)
     await page.screenshot({ path: path.join(shots, '3-report.png'), fullPage: true })
 
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('text=Download Doh-KDVP XML')])

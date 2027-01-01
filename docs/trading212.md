@@ -39,7 +39,8 @@ too. Any other column holding a value raises WARNING `UNKNOWN_COLUMN`.
 | `Interest on cash` | `InterestPayment` (Doh-Obr) from `Total`, payer "Trading 212"; negative amount fails the row (`NEGATIVE_INTEREST`) |
 | other `interest` actions (lending), `Dividend adjustment` | skipped, WARNING `UNSUPPORTED_ACTION` |
 | `Stock split close` + `Stock split open` | one `SPLIT`; the close row is the position before, the open row the position after. An unpaired row is `CorporateAction` UNSUPPORTED |
-| `Stock distribution`, `Spin off`, `Transfer in/out`, `Equity rights` | `CorporateAction` UNSUPPORTED: the tax engine excludes a sold instrument |
+| `Stock distribution` (price 0) | purchase at 0, WARNING (see below) |
+| `Spin off`, `Transfer in/out`, `Equity rights` | `CorporateAction` UNSUPPORTED: the tax engine excludes a sold instrument |
 | any other action | ERROR `UNKNOWN_ACTION` |
 
 Semantics found in the real file:
@@ -63,3 +64,10 @@ Semantics found in the real file:
 A file that covers only part of your history will fail the ledger check `MISSING_PURCHASE_HISTORY` for every sale whose
 purchase is in an earlier export. That is intended: import all exports from the first purchase onwards before running
 `report`.
+
+## Gaps in the export that are filled in
+
+- **Unlisted splits:** some exports (2024) list no splits. Walmart (3:1, 2024-02-26), NVIDIA (10:1, 2024-06-10) and the Sony
+  ADR (5:1, 2024-10-08) are added when the file holds an earlier trade of the share (`SPLIT_ADDED`).
+- **`Stock distribution`:** the shares are taken as bought for 0 (`STOCK_DISTRIBUTION_ZERO_COST`). This is conservative for
+  the gain and unverified for the tax treatment of receiving them.

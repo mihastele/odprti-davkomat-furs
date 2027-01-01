@@ -11,7 +11,7 @@ const diagnostics = [
 describe('DiagnosticsTable', () => {
   it('shows errors and warnings by default and counts every level', () => {
     const w = mount(DiagnosticsTable, { props: { diagnostics } })
-    const buttons = w.findAll('button').map((b) => b.text())
+    const buttons = w.findAll('.filters button').map((b) => b.text())
     expect(buttons).toEqual(['ERROR (1)', 'WARNING (1)', 'INFO (1)'])
     const rows = w.findAll('tbody tr')
     expect(rows).toHaveLength(2)
@@ -28,6 +28,19 @@ describe('DiagnosticsTable', () => {
     await w.findAll('button')[0].trigger('click')
     expect(w.findAll('tbody tr')).toHaveLength(2)
     expect(w.text()).not.toContain('MISSING_PURCHASE_HISTORY')
+  })
+
+  it('copies every message, including the ones the filter hides', async () => {
+    let copied = ''
+    window.opendavkiDesktop = { copyText: (text) => { copied = text } }
+    const w = mount(DiagnosticsTable, { props: { diagnostics } })
+    await w.findAll('button').at(-1).trigger('click')
+    delete window.opendavkiDesktop
+    expect(copied.split('\n')).toEqual([
+      'ERROR MISSING_PURCHASE_HISTORY a.csv:7 short by 2',
+      'WARNING TRANSFER_UNPAIRED - no counterpart',
+      'INFO TRANSFER_PAIRED a.csv:9 paired'
+    ])
   })
 
   it('says so when there is nothing', () => {

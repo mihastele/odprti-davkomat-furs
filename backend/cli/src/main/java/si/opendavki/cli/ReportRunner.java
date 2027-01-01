@@ -42,7 +42,8 @@ public final class ReportRunner {
      * @param xmlWithheld true if the result is incomplete and the caller did not allow partial output: no XML is produced then
      */
     record Output(TaxResult result, boolean xmlWithheld, String kdvpXml, String divXml, String obrXml, Validation kdvpValidation,
-                  Validation divValidation, Validation obrValidation, String auditMarkdown, String auditJson, List<Gain> gains) {}
+                  Validation divValidation, Validation obrValidation, String auditMarkdown, String auditJson, List<Gain> gains,
+                  Statistics statistics) {}
 
     static Output run(Ledger ledger, int year, String taxNumber, Map<String, String> env, Path schemaDir, boolean allowIncomplete) throws IOException {
         Taxpayer taxpayer;
@@ -63,14 +64,16 @@ public final class ReportRunner {
         String auditMarkdown = AuditReport.markdown(result.audit());
         List<Gain> gains = gains(result);
         boolean withheld = !result.complete() && !allowIncomplete;
-        if (withheld) return new Output(result, true, null, null, null, null, null, null, auditMarkdown, auditJson, gains);
+        if (withheld) return new Output(result, true, null, null, null, null, null, null, auditMarkdown, auditJson, gains,
+                Statistics.of(result));
 
         String kdvp = result.kdvp() == null ? null : new KdvpXmlWriter().write(result.kdvp());
         String div = result.div() == null ? null : new DivXmlWriter().write(result.div());
         String obr = result.obr() == null ? null : new ObrXmlWriter().write(result.obr());
         SchemaValidator validator = new SchemaValidator(schemaDir);
         return new Output(result, false, kdvp, div, obr, kdvp == null ? null : validate(validator, FormType.KDVP, kdvp),
-                div == null ? null : validate(validator, FormType.DIV, div), obr == null ? null : validate(validator, FormType.OBR, obr), auditMarkdown, auditJson, gains);
+                div == null ? null : validate(validator, FormType.DIV, div), obr == null ? null : validate(validator, FormType.OBR, obr), auditMarkdown, auditJson, gains,
+                Statistics.of(result));
     }
 
     private static Validation validate(SchemaValidator validator, FormType form, String xml) {

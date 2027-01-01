@@ -120,6 +120,9 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .scroll { overflow-x: auto; }
+/* Long lists scroll inside their own box so the buttons below stay within reach. */
+.boxed { max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.boxed th { position: sticky; top: 0; background: var(--surface); }
 
 .badge { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 0.78rem; font-weight: 700; }
 .badge.ERROR { background: var(--error-bg); color: var(--error); }
@@ -138,3 +141,22 @@ pre {
 
 footer { margin-top: 32px; color: var(--muted); font-size: 0.85rem; }
 footer code { word-break: break-all; }
+
+/* Statistics: gain and loss are the two poles of a diverging pair, checked for colour-blind separation. */
+.stats { --gain: #2a78d6; --loss: #e34948; }
+@media (prefers-color-scheme: dark) { .stats { --gain: #3987e5; --loss: #e66767; } }
+.tiles { display: flex; flex-wrap: wrap; gap: 10px; }
+.tile { flex: 1 1 150px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.tile strong { font-size: 1.25rem; }
+.legend .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 5px 0 10px; }
+.key.gain, .bar.gain { background: var(--gain); }
+.key.loss, .bar.loss { background: var(--loss); }
+.chart { padding: 8px 10px; }
+.bar-row { display: flex; align-items: center; margin-bottom: 2px; font-size: 0.85rem; }
+.bar-label { flex: 0 0 110px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bar-value { flex: 0 0 80px; text-align: right; font-variant-numeric: tabular-nums; }
+.half { flex: 1 1 0; display: flex; height: 12px; }
+.half.left { justify-content: flex-end; }
+.diverging .half + .half { border-left: 1px solid var(--muted); }
+.bar { display: block; height: 100%; min-width: 1px; border-radius: 0 4px 4px 0; }
+.bar.loss { border-radius: 4px 0 0 4px; }

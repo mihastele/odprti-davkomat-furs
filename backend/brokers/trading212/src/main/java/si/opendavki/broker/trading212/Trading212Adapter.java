@@ -248,6 +248,8 @@ public final class Trading212Adapter implements BrokerAdapter {
             s.splits().computeIfAbsent(ins.key() + "|" + f.get(s.timeColumn()), k -> new ArrayList<>()).add(row);
         } else if (CASH_ACTIONS.contains(lower)) {
             out.skipped(f.line, "CASH_MOVEMENT", "'" + action + "' moves cash only");
+        } else if (lower.equals("stock distribution") && isZero(f.number("Price / share", false))) {
+            distribution(f, s);
         } else if (UNSUPPORTED_SHARE_ACTIONS.contains(lower)) {
             unsupported(f, s, action, instrument(f), date(f, s));
         } else if (lower.contains("interest") || lower.equals("dividend adjustment")) {
@@ -256,6 +258,28 @@ public final class Trading212Adapter implements BrokerAdapter {
         } else {
             throw new RowError("UNKNOWN_ACTION", "Action '" + action + "' is not recognised; nothing was imported for this row");
         }
+    }
+
+    private static boolean isZero(BigDecimal price) {
+        return price != null && price.signum() == 0;
+    }
+
+    /**
+     * Shares that arrive without payment (a spin-off or a dividend paid in shares). The export gives no value for them, so
+     * they are acquired at zero: the largest possible gain on a later sale, never a smaller one.
+     */
+    private void distribution(Fields f, State s) {
+        Instrument ins = instrument(f);
+        BigDecimal qty = f.number("No. of shares", true);
+        if (qty.signum() <= 0) throw new RowError("INVALID_QUANTITY", "No. of shares must be positive, got " + qty.toPlainString());
+        String currency = f.require("Currency (Price / share)");
+        currency = currency.equals("GBX") ? "GBP" : currency;
+        String id = entryId(f, s, "D", ins.key(), qty.toPlainString(), "0");
+        s.out().mapped(f.line, new Trade(id, BROKER, ACCOUNT, date(f, s), s.out().ref(f.line), ins, Trade.Side.BUY, qty,
+                BigDecimal.ZERO, currency, BigDecimal.ZERO, currency));
+        s.out().diagnostic(Diagnostic.warning("STOCK_DISTRIBUTION_ZERO_COST", ins.key() + ": " + qty.stripTrailingZeros().toPlainString()
+                + " shares received without payment are taken as bought for 0, which gives the highest possible gain. Whether their "
+                + "receipt is also taxable, and their real acquisition value, is not checked", s.out().ref(f.line)));
     }
 
     // ---- trades -----------------------------------------------------------------------------------------------
